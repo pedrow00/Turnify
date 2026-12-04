@@ -23,7 +23,15 @@ export default defineConfig([
       },
     },
     rules: {
-      'no-unused-vars': ['error', { varsIgnorePattern: '^[A-Z_]' }],
+      // Los componentes recibidos como prop (icono: Icono) se usan en JSX.
+      'no-unused-vars': ['error', { varsIgnorePattern: '^[A-Z_]', argsIgnorePattern: '^[A-Z_]' }],
+      // Los hooks de datos (useApi, useGeoref) inician la carga dentro de un
+      // efecto y marcan "cargando"; es el patron buscado, no un render en cascada.
+      'react-hooks/set-state-in-effect': 'off',
     },
+  },
+  {
+    files: ['vite.config.js'],
+    languageOptions: { globals: globals.node },
   },
 ])

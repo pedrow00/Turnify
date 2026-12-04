@@ -1,232 +1,121 @@
-import { useEffect, useState } from "react";
-import { apiGet, apiPut } from "../utils/api";
-import { useAuth } from "../context/useAuth";
-import "../styles/Usuarios.css";
-import "../styles/Perfil.css";
+import { Building2, IdCard, KeyRound, ShieldCheck } from 'lucide-react';
+import { api } from '../lib/api';
+import { fechaHora, nombreCompleto, problemaPassword } from '../lib/format';
+import { useToast } from '../context/contexts';
+import { useApi } from '../hooks/useApi';
+import { useForm } from '../hooks/useForm';
+import { Card, Details, PageHeader } from '../components/ui/Layout';
+import { Button } from '../components/ui/Button';
+import { PasswordInput } from '../components/ui/Form';
+import { Alert, Avatar, Badge, ErrorState, Skeleton } from '../components/ui/Feedback';
 
-const ROLE_LABELS = {
-  admin: "Administrador",
-  socio: "Socio",
-  secretaria: "Secretaría",
-  profesional: "Profesional",
-};
-
-const formatFecha = (fecha) => {
-  if (!fecha) return "Sin dato";
-  return new Date(fecha).toLocaleDateString("es-AR", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-  });
-};
-
-function Dato({ etiqueta, children, derivado, titulo }) {
-  return (
-    <div className="perfil-dato">
-      <dt>{etiqueta}</dt>
-      <dd className={derivado ? "usuarios-dato-derivado" : undefined} title={titulo}>
-        {children || "—"}
-      </dd>
-    </div>
-  );
-}
-
+/** Mi perfil (HU33) y cambio de contrasena propia (HU31). */
 export default function Perfil() {
-  const { refreshUser } = useAuth();
-
-  const [perfil, setPerfil] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-
-  const [passwordActual, setPasswordActual] = useState("");
-  const [passwordNueva, setPasswordNueva] = useState("");
-  const [passwordConfirm, setPasswordConfirm] = useState("");
-  const [passwordError, setPasswordError] = useState("");
-  const [mensaje, setMensaje] = useState("");
-  const [guardando, setGuardando] = useState(false);
-
-  useEffect(() => {
-    const cargar = async () => {
-      try {
-        setPerfil(await apiGet("/auth/perfil"));
-      } catch (err) {
-        setError(err.message || "No se pudo cargar el perfil");
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    cargar();
-  }, []);
-
-  const handlePassword = async (event) => {
-    event.preventDefault();
-    setPasswordError("");
-    setMensaje("");
-
-    if (passwordNueva.length < 8) {
-      setPasswordError("La nueva contraseña debe tener al menos 8 caracteres");
-      return;
+  const toast = useToast();
+  const { data: u, cargando, error, recargar } = useApi('/auth/perfil');
+  const form = useForm(
+    { password_actual: '', password_nueva: '', password_repetir: '' },
+    {
+      validar: (v) => ({
+        password_actual: !v.password_actual && 'Ingresá tu contraseña actual',
+        password_nueva: problemaPassword(v.password_nueva),
+        password_repetir: v.password_nueva !== v.password_repetir && 'Las contraseñas no coinciden',
+      }),
     }
-    if (passwordNueva !== passwordConfirm) {
-      setPasswordError("Las contraseñas no coinciden");
-      return;
-    }
+  );
 
-    setGuardando(true);
-
-    try {
-      await apiPut("/auth/password", {
-        password_actual: passwordActual,
-        password_nueva: passwordNueva,
-      });
-      setPasswordActual("");
-      setPasswordNueva("");
-      setPasswordConfirm("");
-      setMensaje("Contraseña actualizada correctamente.");
-      // El nombre del navbar puede haber cambiado si un admin editó los datos.
-      await refreshUser();
-    } catch (err) {
-      setPasswordError(err.message || "No se pudo actualizar la contraseña");
-    } finally {
-      setGuardando(false);
+  const cambiar = async (e) => {
+    e.preventDefault();
+    const r = await form.enviar((v) => api.put('/auth/password', v));
+    if (r.ok) {
+      toast.success('Contraseña actualizada', 'Se cerraron tus otras sesiones abiertas.');
+      form.setValores({ password_actual: '', password_nueva: '', password_repetir: '' });
     }
   };
 
-  if (loading) return <p className="usuarios-estado">Cargando perfil...</p>;
-  if (error) return <p className="usuarios-estado">{error}</p>;
-  if (!perfil) return null;
+  if (error) return <ErrorState error={error} onRetry={recargar} />;
+  if (cargando && !u) return <Skeleton alto={320} />;
+  const ficha = u.ficha_profesional;
 
   return (
-    <div className="usuarios-page perfil-page">
-      <div className="usuarios-header">
-        <div className="usuarios-header-title">
-          <h1>Mi perfil</h1>
-          <p>Tus datos de acceso y de contacto</p>
+    <>
+      <PageHeader titulo="Mi perfil" subtitulo="Tus datos de cuenta. Para cambiarlos, consultá con el administrador." />
+      <div className="grid grid--2" style={{ alignItems: 'start' }}>
+        <div className="stack" style={{ gap: '1.25rem' }}>
+          <div className="card">
+            <div className="profile-hero">
+              <Avatar nombre={nombreCompleto(u)} tamano="xl" />
+              <div>
+                <h2 style={{ fontSize: 'var(--fs-xl)' }}>{nombreCompleto(u)}</h2>
+                <div className="row" style={{ marginTop: '0.35rem' }}>
+                  <Badge tono="brand">{u.rol_etiqueta}</Badge>
+                  <span className="muted text-sm">@{u.nombre_usuario}</span>
+                </div>
+              </div>
+            </div>
+            <div className="card__body">
+              <Details
+                items={[
+                  { etiqueta: 'Nombre', valor: u.nombre },
+                  { etiqueta: 'Apellido', valor: u.apellido },
+                  { etiqueta: 'Usuario', valor: u.nombre_usuario },
+                  { etiqueta: 'CUIL', valor: u.cuil_formateado },
+                  { etiqueta: 'Email', valor: u.email, ancho: true },
+                  { etiqueta: 'Rol', valor: u.rol_etiqueta },
+                  { etiqueta: 'Cuenta creada', valor: fechaHora(u.fecha_creacion) },
+                ]}
+              />
+            </div>
+          </div>
+
+          {ficha && (
+            <Card titulo="Mi actividad profesional">
+              <div className="stack-sm">
+                {ficha.especialidades.map((e) => (
+                  <div key={e.id} className="info-row">
+                    <IdCard size={18} />
+                    <span className="grow">
+                      <strong>{e.nombre}</strong> · Matrícula {e.matricula}
+                    </span>
+                    {e.es_principal && <span className="tag tag--principal">Principal</span>}
+                  </div>
+                ))}
+                {ficha.consultorios.map((c) => (
+                  <div key={c.id} className="info-row">
+                    <Building2 size={18} />
+                    <span>
+                      Consultorio {c.numero} · Piso {c.piso} · {c.ubicacion}
+                    </span>
+                  </div>
+                ))}
+                <p className="muted text-sm">Turnos de {ficha.duracion_turno} minutos.</p>
+              </div>
+            </Card>
+          )}
         </div>
+
+        <Card titulo="Cambiar contraseña" subtitulo="Al cambiarla se cierran tus otras sesiones abiertas.">
+          <form className="stack" onSubmit={cambiar} noValidate>
+            {form.errorGeneral && <Alert tipo="danger">{form.errorGeneral}</Alert>}
+            <PasswordInput label="Contraseña actual" autoComplete="current-password" {...form.campo('password_actual')} />
+            <PasswordInput
+              label="Nueva contraseña"
+              autoComplete="new-password"
+              hint="Mínimo 8 caracteres, con al menos una letra y un número"
+              {...form.campo('password_nueva')}
+            />
+            <PasswordInput label="Repetir nueva contraseña" autoComplete="new-password" {...form.campo('password_repetir')} />
+            <div className="row" style={{ justifyContent: 'flex-end' }}>
+              <Button type="submit" icon={KeyRound} cargando={form.enviando}>
+                Actualizar contraseña
+              </Button>
+            </div>
+            <div className="row muted text-xs">
+              <ShieldCheck size={14} /> Tu contraseña se guarda cifrada y nunca se muestra.
+            </div>
+          </form>
+        </Card>
       </div>
-
-      {mensaje ? <div className="usuarios-alert success">{mensaje}</div> : null}
-
-      <section className="perfil-card" aria-labelledby="perfil-datos">
-        <div className="perfil-card-header">
-          <h2 id="perfil-datos">Datos personales</h2>
-          <p>
-            Los datos se administran desde la sección Usuarios. Si algo no es
-            correcto, pedile a un administrador que lo actualice.
-          </p>
-        </div>
-
-        <dl className="perfil-grid">
-          <Dato
-            etiqueta="Nombre y apellido"
-            derivado={perfil.nombre_derivado}
-            titulo={
-              perfil.nombre_derivado ? "Deducido del email" : undefined
-            }
-          >
-            {perfil.nombre_completo}
-          </Dato>
-
-          <Dato
-            etiqueta="Usuario"
-            derivado={perfil.usuario_derivado}
-            titulo={
-              perfil.usuario_derivado
-                ? "Deducido del email; un admin puede definirlo"
-                : undefined
-            }
-          >
-            {perfil.nombre_usuario ? `@${perfil.nombre_usuario}` : ""}
-          </Dato>
-
-          <Dato etiqueta="Email">{perfil.email}</Dato>
-
-          <Dato etiqueta="CUIL">{perfil.cuil}</Dato>
-
-          <Dato etiqueta="Rol">
-            <span className={`rol-badge rol-${perfil.rol_nombre}`}>
-              {ROLE_LABELS[perfil.rol_nombre] || perfil.rol_nombre}
-            </span>
-          </Dato>
-
-          {perfil.rol_nombre === "profesional" ? (
-            <Dato etiqueta="Especialidad / MP">
-              {perfil.especialidad_nombre
-                ? `${perfil.especialidad_nombre}${
-                    perfil.matricula ? ` — MP ${perfil.matricula}` : ""
-                  }`
-                : "Sin especialidad asignada"}
-            </Dato>
-          ) : null}
-
-          <Dato etiqueta="Alta">{formatFecha(perfil.fecha_creacion)}</Dato>
-        </dl>
-      </section>
-
-      <section className="perfil-card" aria-labelledby="perfil-password">
-        <div className="perfil-card-header">
-          <h2 id="perfil-password">Cambiar contraseña</h2>
-          <p>Para confirmar el cambio tenés que ingresar tu contraseña actual.</p>
-        </div>
-
-        {passwordError ? (
-          <div className="usuarios-alert error">{passwordError}</div>
-        ) : null}
-
-        <form className="perfil-password-form" onSubmit={handlePassword}>
-          <div className="usuarios-field">
-            <label htmlFor="perfil-password-actual">Contraseña actual</label>
-            <input
-              id="perfil-password-actual"
-              type="password"
-              value={passwordActual}
-              onChange={(event) => setPasswordActual(event.target.value)}
-              autoComplete="current-password"
-              required
-            />
-          </div>
-
-          <div className="usuarios-field">
-            <label htmlFor="perfil-password-nueva">Nueva contraseña</label>
-            <input
-              id="perfil-password-nueva"
-              type="password"
-              value={passwordNueva}
-              onChange={(event) => setPasswordNueva(event.target.value)}
-              minLength={8}
-              autoComplete="new-password"
-              required
-            />
-            <span className="usuarios-hint">Mínimo 8 caracteres</span>
-          </div>
-
-          <div className="usuarios-field">
-            <label htmlFor="perfil-password-confirmar">
-              Confirmar nueva contraseña
-            </label>
-            <input
-              id="perfil-password-confirmar"
-              type="password"
-              value={passwordConfirm}
-              onChange={(event) => setPasswordConfirm(event.target.value)}
-              minLength={8}
-              autoComplete="new-password"
-              required
-            />
-          </div>
-
-          <div className="perfil-password-actions">
-            <button
-              type="submit"
-              className="usuarios-btn-primario"
-              disabled={guardando}
-            >
-              {guardando ? "Guardando..." : "Actualizar contraseña"}
-            </button>
-          </div>
-        </form>
-      </section>
-    </div>
+    </>
   );
 }

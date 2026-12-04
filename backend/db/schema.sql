@@ -1,935 +1,352 @@
--- Turnify - estructura de la base de datos.
--- GENERADO con pg_dump --schema-only. No editar a mano: ver db/README.md.
-
+-- =============================================================================
+-- Turnify: estructura de la base de datos (PostgreSQL 14+)
 --
--- PostgreSQL database dump
+-- Escrito a mano. Se aplica con `npm run db:setup` / `npm run db:reset`.
 --
+-- Convenciones:
+--   * Nada de negocio se borra fisicamente (RN-02): las tablas principales
+--     tienen `activo` + `fecha_baja`. Las unicas filas que se eliminan son
+--     franjas horarias, indisponibilidades y feriados futuros.
+--   * Auditoria (RN-04): fecha_creacion, fecha_modificacion y modificado_por.
+--   * Fechas y horas de negocio en hora de Argentina (RN-05): ver ahora_ar().
+--   * La concurrencia de turnos (RNF-04) la garantiza la base con
+--     restricciones de exclusion, no solo el codigo.
+-- =============================================================================
 
-\restrict s7HCZCXq1yCqyWXWJhUTevpUJeO3m4ETRECZHSyJRazEgN3g0X2zinmgQBAHnfL
+CREATE EXTENSION IF NOT EXISTS btree_gist;
 
--- Dumped from database version 18.3
--- Dumped by pg_dump version 18.3
+-- Hora actual de Argentina como timestamp sin zona. Se usa en lugar de now()
+-- para comparar con fecha + hora de los turnos, que se guardan en hora local.
+CREATE OR REPLACE FUNCTION ahora_ar() RETURNS timestamp
+LANGUAGE sql STABLE AS $$
+  SELECT (now() AT TIME ZONE 'America/Argentina/Buenos_Aires')::timestamp(0)
+$$;
 
-SET statement_timeout = 0;
-SET lock_timeout = 0;
-SET idle_in_transaction_session_timeout = 0;
-SET transaction_timeout = 0;
-SET client_encoding = 'UTF8';
-SET standard_conforming_strings = on;
-SELECT pg_catalog.set_config('search_path', '', false);
-SET check_function_bodies = false;
-SET xmloption = content;
-SET client_min_messages = warning;
-SET row_security = off;
+CREATE OR REPLACE FUNCTION hoy_ar() RETURNS date
+LANGUAGE sql STABLE AS $$
+  SELECT (now() AT TIME ZONE 'America/Argentina/Buenos_Aires')::date
+$$;
 
-SET default_tablespace = '';
+-- Normaliza nombres para detectar duplicados sin distinguir mayusculas,
+-- tildes ni espacios sobrantes ("Cardiologia" = " cardiología ").
+CREATE OR REPLACE FUNCTION normalizar_texto(texto text) RETURNS text
+LANGUAGE sql IMMUTABLE AS $$
+  SELECT regexp_replace(
+           lower(translate(trim(texto),
+             'ÁÉÍÓÚÜÑáéíóúüñ', 'AEIOUUNaeiouun')),
+           '\s+', ' ', 'g')
+$$;
 
-SET default_table_access_method = heap;
+-- -----------------------------------------------------------------------------
+-- Seguridad: roles, usuarios, recuperacion de contrasena
+-- -----------------------------------------------------------------------------
 
---
--- Name: consultorio_especialidades; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.consultorio_especialidades (
-    id integer NOT NULL,
-    consultorio_id integer,
-    especialidad_id integer
+CREATE TABLE roles (
+  id      integer PRIMARY KEY,
+  nombre  varchar(30) NOT NULL UNIQUE,
+  etiqueta varchar(50) NOT NULL
 );
 
+-- -----------------------------------------------------------------------------
+-- Catalogos
+-- -----------------------------------------------------------------------------
 
---
--- Name: consultorio_especialidades_id_seq; Type: SEQUENCE; Schema: public; Owner: -
---
+CREATE TABLE especialidades (
+  id                 serial PRIMARY KEY,
+  nombre             varchar(100) NOT NULL,
+  descripcion        varchar(255),
+  activo             boolean NOT NULL DEFAULT true,
+  fecha_creacion     timestamptz NOT NULL DEFAULT now(),
+  fecha_modificacion timestamptz,
+  fecha_baja         timestamptz
+);
+CREATE UNIQUE INDEX especialidades_nombre_unico ON especialidades (normalizar_texto(nombre));
 
-CREATE SEQUENCE public.consultorio_especialidades_id_seq
-    AS integer
-    START WITH 1
-    INCREMENT BY 1
-    NO MINVALUE
-    NO MAXVALUE
-    CACHE 1;
+CREATE TABLE obras_sociales (
+  id                 serial PRIMARY KEY,
+  nombre             varchar(100) NOT NULL,
+  activo             boolean NOT NULL DEFAULT true,
+  fecha_creacion     timestamptz NOT NULL DEFAULT now(),
+  fecha_modificacion timestamptz
+);
+CREATE UNIQUE INDEX obras_sociales_nombre_unico ON obras_sociales (normalizar_texto(nombre));
 
-
---
--- Name: consultorio_especialidades_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
---
-
-ALTER SEQUENCE public.consultorio_especialidades_id_seq OWNED BY public.consultorio_especialidades.id;
-
-
---
--- Name: consultorios; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.consultorios (
-    id integer NOT NULL,
-    numero_consultorio character varying(20) NOT NULL,
-    piso character varying(10) NOT NULL,
-    ubicacion character varying(150) NOT NULL,
-    activo boolean DEFAULT true,
-    fecha_creacion timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
-    especialidad_id integer
+CREATE TABLE feriados (
+  id             serial PRIMARY KEY,
+  fecha          date NOT NULL UNIQUE,
+  descripcion    varchar(150) NOT NULL,
+  fecha_creacion timestamptz NOT NULL DEFAULT now()
 );
 
+-- -----------------------------------------------------------------------------
+-- Consultorios
+-- -----------------------------------------------------------------------------
 
---
--- Name: consultorios_id_seq; Type: SEQUENCE; Schema: public; Owner: -
---
+CREATE TABLE consultorios (
+  id                 serial PRIMARY KEY,
+  numero             varchar(20) NOT NULL,
+  piso               varchar(10) NOT NULL,
+  ubicacion          varchar(150) NOT NULL,
+  activo             boolean NOT NULL DEFAULT true,
+  fecha_creacion     timestamptz NOT NULL DEFAULT now(),
+  fecha_modificacion timestamptz,
+  fecha_baja         timestamptz
+);
+CREATE UNIQUE INDEX consultorios_numero_unico ON consultorios (lower(numero));
 
-CREATE SEQUENCE public.consultorios_id_seq
-    AS integer
-    START WITH 1
-    INCREMENT BY 1
-    NO MINVALUE
-    NO MAXVALUE
-    CACHE 1;
-
-
---
--- Name: consultorios_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
---
-
-ALTER SEQUENCE public.consultorios_id_seq OWNED BY public.consultorios.id;
-
-
---
--- Name: especialidades; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.especialidades (
-    id integer NOT NULL,
-    nombre character varying(100) NOT NULL
+CREATE TABLE consultorio_especialidades (
+  consultorio_id  integer NOT NULL REFERENCES consultorios(id),
+  especialidad_id integer NOT NULL REFERENCES especialidades(id),
+  PRIMARY KEY (consultorio_id, especialidad_id)
 );
 
+-- -----------------------------------------------------------------------------
+-- Profesionales
+-- -----------------------------------------------------------------------------
 
---
--- Name: especialidades_id_seq; Type: SEQUENCE; Schema: public; Owner: -
---
+CREATE TABLE profesionales (
+  id                 serial PRIMARY KEY,
+  nombre             varchar(100) NOT NULL,
+  apellido           varchar(100) NOT NULL,
+  sexo               varchar(20),
+  cuil               char(11) NOT NULL UNIQUE,
+  email              varchar(150) NOT NULL,
+  telefono           varchar(20) NOT NULL,
+  calle              varchar(150),
+  numero             varchar(20),
+  codigo_postal      varchar(10),
+  piso               varchar(10),
+  departamento       varchar(10),
+  provincia_nombre   varchar(100),
+  localidad_nombre   varchar(100),
+  foto_url           text,
+  duracion_turno     smallint NOT NULL DEFAULT 15
+                     CHECK (duracion_turno IN (10, 15, 20, 30, 45, 60)),
+  activo             boolean NOT NULL DEFAULT true,
+  fecha_creacion     timestamptz NOT NULL DEFAULT now(),
+  fecha_modificacion timestamptz,
+  fecha_baja         timestamptz,
+  modificado_por     integer
+);
+CREATE UNIQUE INDEX profesionales_email_unico ON profesionales (lower(email));
 
-CREATE SEQUENCE public.especialidades_id_seq
-    AS integer
-    START WITH 1
-    INCREMENT BY 1
-    NO MINVALUE
-    NO MAXVALUE
-    CACHE 1;
+CREATE TABLE profesional_especialidades (
+  profesional_id  integer NOT NULL REFERENCES profesionales(id),
+  especialidad_id integer NOT NULL REFERENCES especialidades(id),
+  matricula       varchar(50) NOT NULL,
+  es_principal    boolean NOT NULL DEFAULT false,
+  PRIMARY KEY (profesional_id, especialidad_id)
+);
+-- Una matricula no se repite dentro de la misma especialidad (HU1 criterio 4).
+CREATE UNIQUE INDEX profesional_especialidades_matricula_unica
+  ON profesional_especialidades (especialidad_id, upper(matricula));
+-- Exactamente una especialidad principal por profesional.
+CREATE UNIQUE INDEX profesional_especialidades_una_principal
+  ON profesional_especialidades (profesional_id) WHERE es_principal;
 
-
---
--- Name: especialidades_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
---
-
-ALTER SEQUENCE public.especialidades_id_seq OWNED BY public.especialidades.id;
-
-
---
--- Name: horarios_consultorios; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.horarios_consultorios (
-    id integer NOT NULL,
-    consultorio_id integer,
-    hora_inicio time without time zone NOT NULL,
-    hora_fin time without time zone NOT NULL,
-    activo boolean DEFAULT true,
-    fecha_creacion timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+CREATE TABLE profesional_consultorios (
+  profesional_id integer NOT NULL REFERENCES profesionales(id),
+  consultorio_id integer NOT NULL REFERENCES consultorios(id),
+  PRIMARY KEY (profesional_id, consultorio_id)
 );
 
+-- Franjas semanales de atencion. dia_semana: 1 = lunes ... 6 = sabado (ISO).
+CREATE TABLE horarios_profesionales (
+  id                 serial PRIMARY KEY,
+  profesional_id     integer NOT NULL REFERENCES profesionales(id),
+  consultorio_id     integer NOT NULL REFERENCES consultorios(id),
+  dia_semana         smallint NOT NULL CHECK (dia_semana BETWEEN 1 AND 6),
+  hora_inicio        time NOT NULL,
+  hora_fin           time NOT NULL,
+  fecha_creacion     timestamptz NOT NULL DEFAULT now(),
+  fecha_modificacion timestamptz,
+  CHECK (hora_fin > hora_inicio),
+  -- Un profesional no puede tener dos franjas superpuestas el mismo dia.
+  CONSTRAINT horarios_sin_superposicion EXCLUDE USING gist (
+    profesional_id WITH =,
+    dia_semana WITH =,
+    tsrange('2000-01-01'::date + hora_inicio, '2000-01-01'::date + hora_fin) WITH &&
+  )
+);
+CREATE INDEX horarios_profesionales_prof ON horarios_profesionales (profesional_id, dia_semana);
 
---
--- Name: horarios_consultorios_id_seq; Type: SEQUENCE; Schema: public; Owner: -
---
+-- Periodos sin atencion (vacaciones, congreso, imprevisto). Si hora_inicio y
+-- hora_fin son NULL, bloquea los dias completos; si no, solo esa franja.
+CREATE TABLE indisponibilidades (
+  id                 serial PRIMARY KEY,
+  profesional_id     integer NOT NULL REFERENCES profesionales(id),
+  fecha_desde        date NOT NULL,
+  fecha_hasta        date NOT NULL,
+  hora_inicio        time,
+  hora_fin           time,
+  motivo             varchar(200) NOT NULL,
+  creado_por         integer,
+  fecha_creacion     timestamptz NOT NULL DEFAULT now(),
+  fecha_modificacion timestamptz,
+  CHECK (fecha_hasta >= fecha_desde),
+  CHECK ((hora_inicio IS NULL AND hora_fin IS NULL)
+      OR (hora_inicio IS NOT NULL AND hora_fin IS NOT NULL
+          AND hora_fin > hora_inicio AND fecha_desde = fecha_hasta))
+);
+CREATE INDEX indisponibilidades_prof ON indisponibilidades (profesional_id, fecha_desde, fecha_hasta);
 
-CREATE SEQUENCE public.horarios_consultorios_id_seq
-    AS integer
-    START WITH 1
-    INCREMENT BY 1
-    NO MINVALUE
-    NO MAXVALUE
-    CACHE 1;
+-- -----------------------------------------------------------------------------
+-- Usuarios (despues de profesionales por la FK)
+-- -----------------------------------------------------------------------------
 
+CREATE TABLE usuarios (
+  id                    serial PRIMARY KEY,
+  email                 varchar(150) NOT NULL,
+  password_hash         text NOT NULL,
+  rol_id                integer NOT NULL REFERENCES roles(id),
+  profesional_id        integer UNIQUE REFERENCES profesionales(id),
+  nombre                varchar(100) NOT NULL,
+  apellido              varchar(100) NOT NULL,
+  nombre_usuario        varchar(30) NOT NULL,
+  cuil                  char(11) NOT NULL,
+  activo                boolean NOT NULL DEFAULT true,
+  debe_cambiar_password boolean NOT NULL DEFAULT false,
+  -- Se incrementa al cambiar la contrasena o desactivar el usuario: invalida
+  -- todas las sesiones abiertas que tengan la version anterior.
+  sesion_version        integer NOT NULL DEFAULT 1,
+  ultimo_acceso         timestamptz,
+  fecha_creacion        timestamptz NOT NULL DEFAULT now(),
+  fecha_modificacion    timestamptz,
+  fecha_baja            timestamptz,
+  modificado_por        integer REFERENCES usuarios(id)
+);
+CREATE UNIQUE INDEX usuarios_email_unico ON usuarios (lower(email));
+CREATE UNIQUE INDEX usuarios_nombre_usuario_unico ON usuarios (lower(nombre_usuario));
+CREATE UNIQUE INDEX usuarios_cuil_unico ON usuarios (cuil);
 
---
--- Name: horarios_consultorios_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
---
+ALTER TABLE profesionales
+  ADD CONSTRAINT profesionales_modificado_por_fkey
+  FOREIGN KEY (modificado_por) REFERENCES usuarios(id);
+ALTER TABLE indisponibilidades
+  ADD CONSTRAINT indisponibilidades_creado_por_fkey
+  FOREIGN KEY (creado_por) REFERENCES usuarios(id);
 
-ALTER SEQUENCE public.horarios_consultorios_id_seq OWNED BY public.horarios_consultorios.id;
+CREATE TABLE password_resets (
+  id          serial PRIMARY KEY,
+  usuario_id  integer NOT NULL REFERENCES usuarios(id),
+  token_hash  char(64) NOT NULL UNIQUE,
+  expira_en   timestamptz NOT NULL,
+  usado_en    timestamptz,
+  fecha_creacion timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX password_resets_usuario ON password_resets (usuario_id, fecha_creacion);
 
+-- -----------------------------------------------------------------------------
+-- Pacientes
+-- -----------------------------------------------------------------------------
 
---
--- Name: horarios_profesionales; Type: TABLE; Schema: public; Owner: -
---
+CREATE TABLE pacientes (
+  id                     serial PRIMARY KEY,
+  nombre                 varchar(100) NOT NULL,
+  apellido               varchar(100) NOT NULL,
+  dni                    varchar(8) NOT NULL UNIQUE,
+  fecha_nacimiento       date NOT NULL,
+  sexo                   varchar(20),
+  email                  varchar(150) NOT NULL,
+  telefono               varchar(20) NOT NULL,
+  provincia_id           varchar(10) NOT NULL,
+  provincia_nombre       varchar(100) NOT NULL,
+  localidad_id           varchar(20) NOT NULL,
+  localidad_nombre       varchar(100) NOT NULL,
+  calle                  varchar(150),
+  numero                 varchar(20),
+  piso                   varchar(10),
+  dpto                   varchar(10),
+  codigo_postal          varchar(10),
+  observaciones          text,
+  activo                 boolean NOT NULL DEFAULT true,
+  motivo_baja            varchar(200),
+  fecha_baja             timestamptz,
+  baja_por               integer REFERENCES usuarios(id),
+  -- Profesional que lo registro (HU7 criterio 7): le da acceso a la ficha.
+  registrado_por_profesional_id integer REFERENCES profesionales(id),
+  creado_por             integer REFERENCES usuarios(id),
+  fecha_creacion         timestamptz NOT NULL DEFAULT now(),
+  fecha_modificacion     timestamptz,
+  modificado_por         integer REFERENCES usuarios(id)
+);
+CREATE INDEX pacientes_apellido ON pacientes (lower(apellido), lower(nombre));
 
-CREATE TABLE public.horarios_profesionales (
-    id integer NOT NULL,
-    profesional_id integer,
-    dia character varying(20) NOT NULL,
-    hora_inicio time without time zone NOT NULL,
-    hora_fin time without time zone NOT NULL,
-    activo boolean DEFAULT true,
-    fecha_creacion timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+CREATE TABLE paciente_obras_sociales (
+  paciente_id     integer NOT NULL REFERENCES pacientes(id),
+  obra_social_id  integer NOT NULL REFERENCES obras_sociales(id),
+  numero_afiliado varchar(40),
+  PRIMARY KEY (paciente_id, obra_social_id)
 );
 
+-- -----------------------------------------------------------------------------
+-- Turnos
+-- -----------------------------------------------------------------------------
 
---
--- Name: horarios_profesionales_id_seq; Type: SEQUENCE; Schema: public; Owner: -
---
+CREATE TABLE turnos (
+  id                 serial PRIMARY KEY,
+  fecha              date NOT NULL,
+  hora_inicio        time NOT NULL,
+  hora_fin           time NOT NULL,
+  paciente_id        integer NOT NULL REFERENCES pacientes(id),
+  profesional_id     integer NOT NULL REFERENCES profesionales(id),
+  consultorio_id     integer NOT NULL REFERENCES consultorios(id),
+  especialidad_id    integer NOT NULL REFERENCES especialidades(id),
+  estado             varchar(20) NOT NULL DEFAULT 'pendiente'
+                     CHECK (estado IN ('pendiente', 'confirmado', 'atendido', 'ausente', 'cancelado')),
+  motivo_consulta    varchar(500) NOT NULL,
+  motivo_cancelacion varchar(300),
+  cancelado_por      varchar(20)
+                     CHECK (cancelado_por IN ('paciente', 'profesional', 'clinica', 'sistema')),
+  creado_por         integer REFERENCES usuarios(id),
+  modificado_por     integer REFERENCES usuarios(id),
+  fecha_creacion     timestamptz NOT NULL DEFAULT now(),
+  fecha_modificacion timestamptz,
+  CHECK (hora_fin > hora_inicio),
+  CHECK (estado <> 'cancelado' OR motivo_cancelacion IS NOT NULL),
 
-CREATE SEQUENCE public.horarios_profesionales_id_seq
-    AS integer
-    START WITH 1
-    INCREMENT BY 1
-    NO MINVALUE
-    NO MAXVALUE
-    CACHE 1;
-
-
---
--- Name: horarios_profesionales_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
---
-
-ALTER SEQUENCE public.horarios_profesionales_id_seq OWNED BY public.horarios_profesionales.id;
-
-
---
--- Name: obras_sociales; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.obras_sociales (
-    id integer NOT NULL,
-    nombre character varying(100) NOT NULL
+  -- RNF-04: dos turnos activos no pueden superponerse para el mismo
+  -- profesional, paciente ni consultorio, aunque se pidan al mismo tiempo.
+  CONSTRAINT turnos_sin_superposicion_profesional EXCLUDE USING gist (
+    profesional_id WITH =,
+    tsrange(fecha + hora_inicio, fecha + hora_fin) WITH &&
+  ) WHERE (estado IN ('pendiente', 'confirmado')),
+  CONSTRAINT turnos_sin_superposicion_paciente EXCLUDE USING gist (
+    paciente_id WITH =,
+    tsrange(fecha + hora_inicio, fecha + hora_fin) WITH &&
+  ) WHERE (estado IN ('pendiente', 'confirmado')),
+  CONSTRAINT turnos_sin_superposicion_consultorio EXCLUDE USING gist (
+    consultorio_id WITH =,
+    tsrange(fecha + hora_inicio, fecha + hora_fin) WITH &&
+  ) WHERE (estado IN ('pendiente', 'confirmado'))
 );
+CREATE INDEX turnos_fecha ON turnos (fecha, hora_inicio);
+CREATE INDEX turnos_profesional_fecha ON turnos (profesional_id, fecha);
+CREATE INDEX turnos_paciente ON turnos (paciente_id, fecha);
+CREATE INDEX turnos_estado ON turnos (estado);
 
-
---
--- Name: obras_sociales_id_seq; Type: SEQUENCE; Schema: public; Owner: -
---
-
-CREATE SEQUENCE public.obras_sociales_id_seq
-    AS integer
-    START WITH 1
-    INCREMENT BY 1
-    NO MINVALUE
-    NO MAXVALUE
-    CACHE 1;
-
-
---
--- Name: obras_sociales_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
---
-
-ALTER SEQUENCE public.obras_sociales_id_seq OWNED BY public.obras_sociales.id;
-
-
---
--- Name: paciente_obras_sociales; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.paciente_obras_sociales (
-    id integer NOT NULL,
-    paciente_id integer,
-    obra_social_id integer
+-- RN-11: historial inmutable de cada turno.
+CREATE TABLE turno_historial (
+  id          serial PRIMARY KEY,
+  turno_id    integer NOT NULL REFERENCES turnos(id),
+  accion      varchar(30) NOT NULL
+              CHECK (accion IN ('alta', 'reprogramacion', 'modificacion', 'confirmacion',
+                                'asistencia', 'correccion_asistencia', 'cancelacion')),
+  usuario_id  integer REFERENCES usuarios(id),
+  valor_anterior jsonb,
+  valor_nuevo    jsonb,
+  detalle     varchar(300),
+  fecha       timestamptz NOT NULL DEFAULT now()
 );
-
-
---
--- Name: paciente_obras_sociales_id_seq; Type: SEQUENCE; Schema: public; Owner: -
---
-
-CREATE SEQUENCE public.paciente_obras_sociales_id_seq
-    AS integer
-    START WITH 1
-    INCREMENT BY 1
-    NO MINVALUE
-    NO MAXVALUE
-    CACHE 1;
-
-
---
--- Name: paciente_obras_sociales_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
---
-
-ALTER SEQUENCE public.paciente_obras_sociales_id_seq OWNED BY public.paciente_obras_sociales.id;
-
-
---
--- Name: pacientes; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.pacientes (
-    id integer NOT NULL,
-    nombre character varying(100) NOT NULL,
-    apellido character varying(100) NOT NULL,
-    dni character varying(20) NOT NULL,
-    email character varying(150) NOT NULL,
-    telefono character varying(20),
-    fecha_nacimiento date NOT NULL,
-    calle character varying(150),
-    numero character varying(20),
-    codigo_postal character varying(10),
-    piso character varying(10),
-    dpto character varying(10),
-    provincia_id character varying(10) NOT NULL,
-    provincia_nombre character varying(100),
-    localidad_id character varying(20) NOT NULL,
-    localidad_nombre character varying(100),
-    observaciones text,
-    fecha_creacion timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
-    fecha_modificacion timestamp without time zone,
-    tipo_contacto character varying(30) DEFAULT 'personal'::character varying
-);
-
-
---
--- Name: pacientes_id_seq; Type: SEQUENCE; Schema: public; Owner: -
---
-
-CREATE SEQUENCE public.pacientes_id_seq
-    AS integer
-    START WITH 1
-    INCREMENT BY 1
-    NO MINVALUE
-    NO MAXVALUE
-    CACHE 1;
-
-
---
--- Name: pacientes_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
---
-
-ALTER SEQUENCE public.pacientes_id_seq OWNED BY public.pacientes.id;
-
-
---
--- Name: profesional_consultorios; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.profesional_consultorios (
-    id integer NOT NULL,
-    profesional_id integer,
-    consultorio_id integer,
-    activo boolean DEFAULT true
-);
-
-
---
--- Name: profesional_consultorios_id_seq; Type: SEQUENCE; Schema: public; Owner: -
---
-
-CREATE SEQUENCE public.profesional_consultorios_id_seq
-    AS integer
-    START WITH 1
-    INCREMENT BY 1
-    NO MINVALUE
-    NO MAXVALUE
-    CACHE 1;
-
-
---
--- Name: profesional_consultorios_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
---
-
-ALTER SEQUENCE public.profesional_consultorios_id_seq OWNED BY public.profesional_consultorios.id;
-
-
---
--- Name: profesional_especialidades; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.profesional_especialidades (
-    id integer NOT NULL,
-    profesional_id integer,
-    especialidad_id integer,
-    matricula character varying(50),
-    es_principal boolean DEFAULT false
-);
-
-
---
--- Name: profesional_especialidades_id_seq; Type: SEQUENCE; Schema: public; Owner: -
---
-
-CREATE SEQUENCE public.profesional_especialidades_id_seq
-    AS integer
-    START WITH 1
-    INCREMENT BY 1
-    NO MINVALUE
-    NO MAXVALUE
-    CACHE 1;
-
-
---
--- Name: profesional_especialidades_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
---
-
-ALTER SEQUENCE public.profesional_especialidades_id_seq OWNED BY public.profesional_especialidades.id;
-
-
---
--- Name: profesionales; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.profesionales (
-    id integer NOT NULL,
-    nombre character varying(100) NOT NULL,
-    apellido character varying(100) NOT NULL,
-    sexo character varying(20),
-    cuil character varying(20) NOT NULL,
-    matricula character varying(50),
-    email character varying(150) NOT NULL,
-    telefono character varying(20),
-    calle character varying(150),
-    numero character varying(20),
-    codigo_postal character varying(10),
-    piso character varying(10),
-    departamento character varying(10),
-    provincia_nombre character varying(100),
-    localidad_nombre character varying(100),
-    foto_url text,
-    especialidad_id integer,
-    activo boolean DEFAULT true,
-    fecha_creacion timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
-    fecha_modificacion timestamp without time zone,
-    fecha_baja timestamp without time zone,
-    indisponibilidad_desde date,
-    indisponibilidad_hasta date,
-    indisponibilidad_motivo text,
-    CONSTRAINT chk_profesional_indisponibilidad_rango CHECK ((((indisponibilidad_desde IS NULL) AND (indisponibilidad_hasta IS NULL)) OR ((indisponibilidad_desde IS NOT NULL) AND (indisponibilidad_hasta IS NOT NULL) AND (indisponibilidad_desde <= indisponibilidad_hasta))))
-);
-
-
---
--- Name: profesionales_id_seq; Type: SEQUENCE; Schema: public; Owner: -
---
-
-CREATE SEQUENCE public.profesionales_id_seq
-    AS integer
-    START WITH 1
-    INCREMENT BY 1
-    NO MINVALUE
-    NO MAXVALUE
-    CACHE 1;
-
-
---
--- Name: profesionales_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
---
-
-ALTER SEQUENCE public.profesionales_id_seq OWNED BY public.profesionales.id;
-
-
---
--- Name: roles; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.roles (
-    id integer NOT NULL,
-    nombre character varying(50) NOT NULL
-);
-
-
---
--- Name: roles_id_seq; Type: SEQUENCE; Schema: public; Owner: -
---
-
-CREATE SEQUENCE public.roles_id_seq
-    AS integer
-    START WITH 1
-    INCREMENT BY 1
-    NO MINVALUE
-    NO MAXVALUE
-    CACHE 1;
-
-
---
--- Name: roles_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
---
-
-ALTER SEQUENCE public.roles_id_seq OWNED BY public.roles.id;
-
-
---
--- Name: turnos; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.turnos (
-    id integer NOT NULL,
-    fecha date NOT NULL,
-    hora_inicio time without time zone NOT NULL,
-    hora_fin time without time zone NOT NULL,
-    paciente_id integer NOT NULL,
-    profesional_id integer NOT NULL,
-    consultorio_id integer NOT NULL,
-    especialidad_id integer NOT NULL,
-    estado character varying(50) DEFAULT 'confirmado'::character varying,
-    motivo_consulta text,
-    fecha_creacion timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
-    fecha_modificacion timestamp without time zone
-);
-
-
---
--- Name: turnos_id_seq; Type: SEQUENCE; Schema: public; Owner: -
---
-
-CREATE SEQUENCE public.turnos_id_seq
-    AS integer
-    START WITH 1
-    INCREMENT BY 1
-    NO MINVALUE
-    NO MAXVALUE
-    CACHE 1;
-
-
---
--- Name: turnos_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
---
-
-ALTER SEQUENCE public.turnos_id_seq OWNED BY public.turnos.id;
-
-
---
--- Name: usuarios; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.usuarios (
-    id integer NOT NULL,
-    email character varying(150),
-    password_hash text,
-    rol_id integer,
-    fecha_creacion timestamp with time zone DEFAULT now() NOT NULL,
-    profesional_id integer,
-    activo boolean DEFAULT true NOT NULL,
-    fecha_baja timestamp with time zone,
-    nombre character varying(100),
-    apellido character varying(100),
-    nombre_usuario character varying(50),
-    cuil character varying(11)
-);
-
-
---
--- Name: usuarios_id_seq; Type: SEQUENCE; Schema: public; Owner: -
---
-
-CREATE SEQUENCE public.usuarios_id_seq
-    AS integer
-    START WITH 1
-    INCREMENT BY 1
-    NO MINVALUE
-    NO MAXVALUE
-    CACHE 1;
-
-
---
--- Name: usuarios_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
---
-
-ALTER SEQUENCE public.usuarios_id_seq OWNED BY public.usuarios.id;
-
-
---
--- Name: consultorio_especialidades id; Type: DEFAULT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.consultorio_especialidades ALTER COLUMN id SET DEFAULT nextval('public.consultorio_especialidades_id_seq'::regclass);
-
-
---
--- Name: consultorios id; Type: DEFAULT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.consultorios ALTER COLUMN id SET DEFAULT nextval('public.consultorios_id_seq'::regclass);
-
-
---
--- Name: especialidades id; Type: DEFAULT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.especialidades ALTER COLUMN id SET DEFAULT nextval('public.especialidades_id_seq'::regclass);
-
-
---
--- Name: horarios_consultorios id; Type: DEFAULT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.horarios_consultorios ALTER COLUMN id SET DEFAULT nextval('public.horarios_consultorios_id_seq'::regclass);
-
-
---
--- Name: horarios_profesionales id; Type: DEFAULT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.horarios_profesionales ALTER COLUMN id SET DEFAULT nextval('public.horarios_profesionales_id_seq'::regclass);
-
-
---
--- Name: obras_sociales id; Type: DEFAULT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.obras_sociales ALTER COLUMN id SET DEFAULT nextval('public.obras_sociales_id_seq'::regclass);
-
-
---
--- Name: paciente_obras_sociales id; Type: DEFAULT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.paciente_obras_sociales ALTER COLUMN id SET DEFAULT nextval('public.paciente_obras_sociales_id_seq'::regclass);
-
-
---
--- Name: pacientes id; Type: DEFAULT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.pacientes ALTER COLUMN id SET DEFAULT nextval('public.pacientes_id_seq'::regclass);
-
-
---
--- Name: profesional_consultorios id; Type: DEFAULT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.profesional_consultorios ALTER COLUMN id SET DEFAULT nextval('public.profesional_consultorios_id_seq'::regclass);
-
-
---
--- Name: profesional_especialidades id; Type: DEFAULT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.profesional_especialidades ALTER COLUMN id SET DEFAULT nextval('public.profesional_especialidades_id_seq'::regclass);
-
-
---
--- Name: profesionales id; Type: DEFAULT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.profesionales ALTER COLUMN id SET DEFAULT nextval('public.profesionales_id_seq'::regclass);
-
-
---
--- Name: roles id; Type: DEFAULT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.roles ALTER COLUMN id SET DEFAULT nextval('public.roles_id_seq'::regclass);
-
-
---
--- Name: turnos id; Type: DEFAULT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.turnos ALTER COLUMN id SET DEFAULT nextval('public.turnos_id_seq'::regclass);
-
-
---
--- Name: usuarios id; Type: DEFAULT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.usuarios ALTER COLUMN id SET DEFAULT nextval('public.usuarios_id_seq'::regclass);
-
-
---
--- Name: consultorio_especialidades consultorio_especialidades_consultorio_id_especialidad_id_key; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.consultorio_especialidades
-    ADD CONSTRAINT consultorio_especialidades_consultorio_id_especialidad_id_key UNIQUE (consultorio_id, especialidad_id);
-
-
---
--- Name: consultorio_especialidades consultorio_especialidades_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.consultorio_especialidades
-    ADD CONSTRAINT consultorio_especialidades_pkey PRIMARY KEY (id);
-
-
---
--- Name: consultorios consultorios_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.consultorios
-    ADD CONSTRAINT consultorios_pkey PRIMARY KEY (id);
-
-
---
--- Name: especialidades especialidades_nombre_key; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.especialidades
-    ADD CONSTRAINT especialidades_nombre_key UNIQUE (nombre);
-
-
---
--- Name: especialidades especialidades_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.especialidades
-    ADD CONSTRAINT especialidades_pkey PRIMARY KEY (id);
-
-
---
--- Name: horarios_consultorios horarios_consultorios_consultorio_id_hora_inicio_hora_fin_key; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.horarios_consultorios
-    ADD CONSTRAINT horarios_consultorios_consultorio_id_hora_inicio_hora_fin_key UNIQUE (consultorio_id, hora_inicio, hora_fin);
-
-
---
--- Name: horarios_consultorios horarios_consultorios_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.horarios_consultorios
-    ADD CONSTRAINT horarios_consultorios_pkey PRIMARY KEY (id);
-
-
---
--- Name: horarios_profesionales horarios_profesionales_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.horarios_profesionales
-    ADD CONSTRAINT horarios_profesionales_pkey PRIMARY KEY (id);
-
-
---
--- Name: obras_sociales obras_sociales_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.obras_sociales
-    ADD CONSTRAINT obras_sociales_pkey PRIMARY KEY (id);
-
-
---
--- Name: paciente_obras_sociales paciente_obras_sociales_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.paciente_obras_sociales
-    ADD CONSTRAINT paciente_obras_sociales_pkey PRIMARY KEY (id);
-
-
---
--- Name: pacientes pacientes_dni_key; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.pacientes
-    ADD CONSTRAINT pacientes_dni_key UNIQUE (dni);
-
-
---
--- Name: pacientes pacientes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.pacientes
-    ADD CONSTRAINT pacientes_pkey PRIMARY KEY (id);
-
-
---
--- Name: profesional_consultorios profesional_consultorios_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.profesional_consultorios
-    ADD CONSTRAINT profesional_consultorios_pkey PRIMARY KEY (id);
-
-
---
--- Name: profesional_consultorios profesional_consultorios_profesional_id_consultorio_id_key; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.profesional_consultorios
-    ADD CONSTRAINT profesional_consultorios_profesional_id_consultorio_id_key UNIQUE (profesional_id, consultorio_id);
-
-
---
--- Name: profesional_especialidades profesional_especialidades_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.profesional_especialidades
-    ADD CONSTRAINT profesional_especialidades_pkey PRIMARY KEY (id);
-
-
---
--- Name: profesionales profesionales_cuil_key; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.profesionales
-    ADD CONSTRAINT profesionales_cuil_key UNIQUE (cuil);
-
-
---
--- Name: profesionales profesionales_matricula_key; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.profesionales
-    ADD CONSTRAINT profesionales_matricula_key UNIQUE (matricula);
-
-
---
--- Name: profesionales profesionales_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.profesionales
-    ADD CONSTRAINT profesionales_pkey PRIMARY KEY (id);
-
-
---
--- Name: roles roles_nombre_key; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.roles
-    ADD CONSTRAINT roles_nombre_key UNIQUE (nombre);
-
-
---
--- Name: roles roles_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.roles
-    ADD CONSTRAINT roles_pkey PRIMARY KEY (id);
-
-
---
--- Name: turnos turnos_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.turnos
-    ADD CONSTRAINT turnos_pkey PRIMARY KEY (id);
-
-
---
--- Name: usuarios usuarios_email_unique; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.usuarios
-    ADD CONSTRAINT usuarios_email_unique UNIQUE (email);
-
-
---
--- Name: usuarios usuarios_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.usuarios
-    ADD CONSTRAINT usuarios_pkey PRIMARY KEY (id);
-
-
---
--- Name: usuarios_cuil_unique; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE UNIQUE INDEX usuarios_cuil_unique ON public.usuarios USING btree (cuil);
-
-
---
--- Name: usuarios_nombre_usuario_unique; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE UNIQUE INDEX usuarios_nombre_usuario_unique ON public.usuarios USING btree (lower((nombre_usuario)::text));
-
-
---
--- Name: usuarios_profesional_id_unique; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE UNIQUE INDEX usuarios_profesional_id_unique ON public.usuarios USING btree (profesional_id);
-
-
---
--- Name: consultorio_especialidades consultorio_especialidades_especialidad_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.consultorio_especialidades
-    ADD CONSTRAINT consultorio_especialidades_especialidad_id_fkey FOREIGN KEY (especialidad_id) REFERENCES public.especialidades(id);
-
-
---
--- Name: consultorios fk_consultorio_especialidad; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.consultorios
-    ADD CONSTRAINT fk_consultorio_especialidad FOREIGN KEY (especialidad_id) REFERENCES public.especialidades(id);
-
-
---
--- Name: profesionales fk_profesional_especialidad; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.profesionales
-    ADD CONSTRAINT fk_profesional_especialidad FOREIGN KEY (especialidad_id) REFERENCES public.especialidades(id);
-
-
---
--- Name: paciente_obras_sociales paciente_obras_sociales_obra_social_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.paciente_obras_sociales
-    ADD CONSTRAINT paciente_obras_sociales_obra_social_id_fkey FOREIGN KEY (obra_social_id) REFERENCES public.obras_sociales(id);
-
-
---
--- Name: paciente_obras_sociales paciente_obras_sociales_paciente_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.paciente_obras_sociales
-    ADD CONSTRAINT paciente_obras_sociales_paciente_id_fkey FOREIGN KEY (paciente_id) REFERENCES public.pacientes(id) ON DELETE CASCADE;
-
-
---
--- Name: profesional_consultorios profesional_consultorios_consultorio_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.profesional_consultorios
-    ADD CONSTRAINT profesional_consultorios_consultorio_id_fkey FOREIGN KEY (consultorio_id) REFERENCES public.consultorios(id) ON DELETE CASCADE;
-
-
---
--- Name: profesional_consultorios profesional_consultorios_profesional_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.profesional_consultorios
-    ADD CONSTRAINT profesional_consultorios_profesional_id_fkey FOREIGN KEY (profesional_id) REFERENCES public.profesionales(id) ON DELETE CASCADE;
-
-
---
--- Name: profesional_especialidades profesional_especialidades_especialidad_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.profesional_especialidades
-    ADD CONSTRAINT profesional_especialidades_especialidad_id_fkey FOREIGN KEY (especialidad_id) REFERENCES public.especialidades(id);
-
-
---
--- Name: turnos turnos_especialidad_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.turnos
-    ADD CONSTRAINT turnos_especialidad_id_fkey FOREIGN KEY (especialidad_id) REFERENCES public.especialidades(id);
-
-
---
--- Name: turnos turnos_paciente_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.turnos
-    ADD CONSTRAINT turnos_paciente_id_fkey FOREIGN KEY (paciente_id) REFERENCES public.pacientes(id);
-
-
---
--- Name: usuarios usuarios_profesional_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.usuarios
-    ADD CONSTRAINT usuarios_profesional_id_fkey FOREIGN KEY (profesional_id) REFERENCES public.profesionales(id) ON DELETE SET NULL;
-
-
---
--- Name: usuarios usuarios_rol_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.usuarios
-    ADD CONSTRAINT usuarios_rol_id_fkey FOREIGN KEY (rol_id) REFERENCES public.roles(id);
-
-
---
--- PostgreSQL database dump complete
---
-
-\unrestrict s7HCZCXq1yCqyWXWJhUTevpUJeO3m4ETRECZHSyJRazEgN3g0X2zinmgQBAHnfL
-
+CREATE INDEX turno_historial_turno ON turno_historial (turno_id, fecha);
+
+-- El historial no se edita ni se borra (HU44 criterio 3).
+CREATE OR REPLACE FUNCTION turno_historial_inmutable() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION 'El historial de turnos no se puede modificar';
+END $$;
+
+CREATE TRIGGER turno_historial_sin_cambios
+  BEFORE UPDATE OR DELETE ON turno_historial
+  FOR EACH ROW EXECUTE FUNCTION turno_historial_inmutable();

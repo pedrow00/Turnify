@@ -1,95 +1,110 @@
 # Turnify
 
-Sistema de gestión de turnos para consultorios médicos. Permite administrar
-pacientes, profesionales, consultorios y la agenda de turnos, con permisos
-distintos según el rol de quien inicia sesión.
+Sistema de gestión de turnos para clínicas: agenda en tiempo real, pacientes,
+profesionales, consultorios, horarios, ausencias y feriados, con permisos por
+rol y registro de cada cambio.
 
-- **Backend:** Node.js + Express 5 + PostgreSQL (`pg`)
-- **Frontend:** React + Vite
-- **Autenticación:** sesiones con cookie `httpOnly` y contraseñas con `bcrypt`
-
-## Roles
-
-|       Rol      |                 Qué puede hacer                 |
-|       ---      |                      ---                        |
-| `admin`        | Todo, incluida la gestión de usuarios           |
-| `socio`        | Pacientes, profesionales, consultorios y turnos |
-| `secretaria`   | Pacientes, profesionales, consultorios y turnos |
-| `profesional`  | Ver pacientes y gestionar turnos                |
+- **Backend:** Node.js 20+ · Express 5 · PostgreSQL 14+ (`pg`)
+- **Frontend:** React 19 · Vite · React Router · FullCalendar · lucide-react
+- **Seguridad:** sesiones con cookie `httpOnly`, contraseñas con `bcrypt`,
+  permisos validados en el backend, límite de intentos de login
+- **Pruebas:** 92 pruebas automáticas de la API (`node:test` + `supertest`)
 
 ## Puesta en marcha
 
-Requisitos: Node.js 20 o superior y PostgreSQL 17 o superior.
-
-### 1. Backend
+Requisitos: Node.js 20 o superior y PostgreSQL 14 o superior.
 
 ```bash
+# 1. Backend
 cd backend
 npm install
-```
+cp .env.example .env        # PowerShell: Copy-Item .env.example .env  (ajustar DB_PASSWORD)
+npm run db:reset            # crea la base, las tablas y los datos demo
+npm run dev                 # API en http://localhost:3000
 
-Copiar el archivo de variables de entorno y ajustar los datos de Postgres:
-
-```bash
-cp .env.example .env          # en PowerShell: Copy-Item .env.example .env
-```
-
-Crear la base, las tablas, los datos de ejemplo y los usuarios demo:
-
-```bash
-npm run db:setup
-```
-
-Levantar la API:
-
-```bash
-npm run dev                   # http://localhost:3000
-```
-
-### 2. Frontend
-
-En otra terminal:
-
-```bash
+# 2. Frontend (otra terminal)
 cd frontend
 npm install
-npm run dev                   # http://localhost:5173
+npm run dev                 # http://localhost:5173
 ```
 
-El frontend apunta a `http://localhost:3000` mediante
-`frontend/.env.development`. No hace falta crear ningún `.env`.
+En desarrollo, Vite redirige `/api` al backend (ver `frontend/vite.config.js`),
+así que no hace falta configurar CORS.
+
+> `npm run db:reset` **borra** la base indicada en `DB_NAME` y la vuelve a crear.
+> `npm run db:setup` hace lo mismo solo si la base está vacía.
 
 ## Usuarios demo
 
-`npm run db:setup` crea estos usuarios (contraseña `Turnify2026!`):
+Contraseña de todos: **`Turnify2026!`** · Se puede entrar con usuario, email o CUIL.
 
-| Email | Usuario | CUIL | Rol |
+| Rol | Usuario | Qué ver |
+|---|---|---|
+| Administrador | `ana.gomez` | Todo: usuarios, catálogos, feriados, reportes |
+| Secretaria | `carla.lopez` | Agenda de todos, turnos, pacientes, horarios de profesionales |
+| Profesional | `juan.puguita` | Solo su agenda, sus turnos, sus horarios y sus pacientes |
+| Profesional | `laura.benitez`, `martin.sosa`, `sofia.herrera`, `valeria.quiroga`, `diego.romero` | Otras agendas |
+| Secretaria inactiva | `rocio.paz` | Muestra el bloqueo de cuentas desactivadas |
+
+El seed genera unas 500 citas relativas a la fecha actual (tres semanas hacia
+atrás y dos hacia adelante), así la demo siempre tiene historia y agenda futura.
+Incluye feriados nacionales, un congreso (indisponibilidad de varios días) y un
+trámite (indisponibilidad de una franja).
+
+## Roles y permisos
+
+| Acción | Admin | Secretaria | Profesional |
 |---|---|---|---|
-| `admin@turnify.test` | `ana.gomez` | 20-30111222-0 | admin |
-| `socio@turnify.test` | `bruno.fernandez` | 20-28444555-5 | socio |
-| `secretaria@turnify.test` | `carla.lopez` | 20-32666777-4 | secretaria |
-| `profesional@turnify.test` | `juan.puguita` | 20-34567890-1 | profesional |
+| Gestionar usuarios | ✔ | — | — |
+| Registrar / inhabilitar profesional | ✔ | — | — |
+| Modificar ficha de profesional | ✔ | ✔ | Solo contacto propio |
+| Especialidades, consultorios, obras sociales, feriados | ✔ | Consulta | Consulta de lo propio |
+| Registrar pacientes | ✔ | ✔ | ✔ |
+| Modificar pacientes | ✔ | ✔ | Solo sus pacientes |
+| Dar de baja pacientes · corregir DNI | ✔ | — | — |
+| Horarios e indisponibilidades | De todos | De todos | Solo los propios |
+| Turnos: dar, reprogramar, confirmar, cancelar, asistencia | De todos | De todos | Solo los propios |
+| Corregir Atendido/Ausente (48 h) | ✔ | ✔ | — |
+| Reportes | ✔ | — | — |
 
-Se puede iniciar sesión con el email, el nombre de usuario o el CUIL. El CUIL
-se carga explícitamente: no se calcula a partir del DNI ni se deduce de otro
-dato.
+Los permisos se validan en la API (responde 403, o 404 si un profesional pide
+un recurso ajeno). El frontend solo oculta lo que no corresponde.
 
-Los datos de pacientes, profesionales y turnos del seed son inventados. Las
-fechas de los turnos se calculan al momento de cargar el seed, así que la
-demo nunca queda con turnos vencidos.
+## Reglas principales
+
+- **Estados del turno:** Pendiente → Confirmado → Atendido / Ausente, o Cancelado.
+  Reprogramar vuelve el turno a Pendiente. Los turnos nunca se borran.
+- **Disponibilidad:** se calcula al momento con las franjas del profesional, su
+  duración de turno (10 a 60 min), feriados, indisponibilidades y turnos activos.
+- **Consultorio automático:** el de la franja; si no admite la especialidad o
+  está ocupado, otro asignado al profesional. Admin y secretaria pueden elegirlo.
+- **Concurrencia:** la base impide dos turnos superpuestos del mismo
+  profesional, paciente o consultorio con restricciones de exclusión, aunque se
+  pidan al mismo tiempo.
+- **Baja lógica:** pacientes, profesionales, consultorios, especialidades y
+  usuarios se desactivan; al dar de baja con turnos futuros, el sistema muestra
+  la lista y los cancela solo si se confirma.
+- **Historial:** cada alta, reprogramación, cambio de estado y cancelación
+  queda registrado con usuario, fecha, valor anterior y nuevo (no editable).
+- **Contraseñas:** mínimo 8 caracteres con letras y números. Las iniciales y
+  temporales se cambian obligatoriamente al ingresar. Cambiar la contraseña
+  cierra las demás sesiones. Recuperación por email con enlace de un solo uso
+  que vence en 30 minutos.
 
 ## Scripts
 
-### Backend
+### Backend (`cd backend`)
 
 | Comando | Qué hace |
 |---|---|
-| `npm run dev` | API con recarga automática (nodemon) |
-| `npm run db:setup` | Crea la base si no existe, aplica `schema.sql` + `seed.sql` y crea los usuarios demo. Si la base ya tiene tablas, no hace nada |
-| `npm run db:reset` | Borra el schema `public` y vuelve a crear todo |
-| `npm run user:create -- --email ... --password ... --rol ... [--cuil ...]` | Crea un usuario o le cambia la contraseña y el rol. Sirve para recuperar el acceso si no queda ningún admin. El CUIL es opcional |
+| `npm run dev` | API con recarga automática |
+| `npm start` | API en modo normal |
+| `npm run db:setup` | Crea la base y carga los datos demo si está vacía |
+| `npm run db:reset` | Borra y recrea todo con los datos demo |
+| `npm test` | Pruebas automáticas (usan la base `turnify_test`, nunca la de desarrollo) |
+| `npm run user:create -- …` | Crea un admin/secretaria o recupera el acceso (ver `scripts/create-user.js`) |
 
-### Frontend
+### Frontend (`cd frontend`)
 
 | Comando | Qué hace |
 |---|---|
@@ -97,57 +112,37 @@ demo nunca queda con turnos vencidos.
 | `npm run build` | Build de producción en `dist/` |
 | `npm run lint` | ESLint |
 
+## Producción (un solo servicio)
+
+```bash
+cd frontend && npm run build
+cd ../backend && NODE_ENV=production SESSION_SECRET=... npm start
+```
+
+Con `NODE_ENV=production` el backend sirve `frontend/dist` y la API en `/api`.
+
 ## Estructura
 
 ```
 backend/
-  db/
-    schema.sql        estructura completa, generada con pg_dump (no editar)
-    seed.sql          catálogos y datos de demostración
-  scripts/
-    db-setup.js       npm run db:setup / db:reset
-    create-user.js    npm run user:create
+  db/schema.sql           estructura completa (tablas, restricciones, funciones)
+  db/seed.sql             catálogos y datos de demostración
+  scripts/                db-setup.js · create-user.js
   src/
-    app.js            middlewares, sesión y montaje de rutas
-    config/           conexión a Postgres
-    controllers/      entrada HTTP
-    routes/           rutas y permisos por rol
-    services/         consultas SQL y reglas de negocio
-    utils/            logger, autenticación e identidad (CUIL)
+    app.js                middlewares, sesión y montaje de rutas (/api)
+    middlewares/          autenticación por rol y manejo de errores
+    routes/               endpoints y permisos por rol
+    services/             reglas de negocio y SQL
+      disponibilidad.service.js   motor de agenda (RN-06, RN-07, RN-10)
+      turno.service.js            alta, reprogramación y estados (RN-08, RN-11)
+    utils/                validaciones (RN-03), fechas, email, errores
+  test/                   pruebas de auth, matriz de permisos y turnos
 frontend/
   src/
-    pages/            pantallas
-    components/       navbar, rutas protegidas, etc.
-    context/          estado de autenticación
-    utils/            cliente HTTP, permisos y breakpoints
-    styles/           CSS por pantalla
+    components/ui/        sistema de diseño (botones, formularios, modales…)
+    components/turnos/    detalle, reprogramar, cancelar, selector de horarios
+    components/…          pacientes y profesionales reutilizables
+    pages/                pantallas por módulo
+    lib/                  cliente HTTP, permisos, estados y formatos
+    styles/               tokens de diseño, estilos y calendario
 ```
-
-Más detalle sobre la base en [`backend/db/README.md`](backend/db/README.md).
-
-## Decisiones de seguridad
-
-- La gestión de usuarios **no es pública**: solo un `admin` puede listar,
-  crear, editar datos, cambiar el rol y restablecer contraseñas. La primera
-  cuenta se crea con `npm run user:create`.
-- Cada usuario puede entrar a **Mi perfil** para ver sus datos (solo lectura)
-  y cambiar su propia contraseña pidiendo la actual.
-- El login acepta email, nombre de usuario o CUIL, y tiene límite de 10
-  intentos por IP cada 15 minutos.
-- La sesión se regenera al iniciar sesión, para evitar fijación de sesión.
-- La sesión se valida contra la base en cada request: una baja o un cambio de
-  rol se aplican al instante.
-- Los errores de base de datos se registran en el servidor y no se devuelven
-  al cliente.
-- Los archivos `.env` están fuera del repositorio; solo se versionan los
-  `.env.example`.
-- Los usuarios no se eliminan: se dan de baja (`activo = false`) y sus turnos
-  e historial se conservan. La sesión se valida contra la base en cada request,
-  así que una baja o un cambio de rol se aplican al instante.
-- Las contraseñas se guardan con `bcrypt`; los hashes no están en el
-  repositorio, los genera el script de inicialización.
-
-## Estado
-
-Funcional en local. El despliegue (un servicio para la API + Postgres
-gestionado) queda como paso siguiente.

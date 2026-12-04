@@ -1,159 +1,95 @@
-import { BrowserRouter, Routes, Route } from "react-router-dom";
-import "./App.css";
-import { AuthProvider } from "./context/AuthContext.jsx";
-import ProtectedRoute from "./components/ProtectedRoute";
-import Inicio from "./pages/Inicio";
-import Login from "./pages/Login";
-import Usuario from "./pages/Usuario";
-import RegistrarUsuario from "./pages/RegistrarUsuario";
-import Perfil from "./pages/Perfil";
-import Paciente from "./pages/Paciente";
-import RegistrarPaciente from "./pages/RegistrarPaciente";
-import EditarPaciente from "./pages/EditarPaciente";
-import Profesional from "./pages/Profesional";
-import RegistrarProfesional from "./pages/RegistrarProfesional";
-import EditarProfesional from "./pages/EditarProfesional";
-import Turno from "./pages/Turno";
-import ListadoTurnos from "./pages/ListadoTurnos";
-import Navbar from "./components/Navbar";
-import Consultorio from "./pages/Consultorio";
-import RegistrarConsultorio from "./pages/RegistrarConsultorio";
-import EditarConsultorio from "./pages/EditarConsultorio";
+import { lazy, Suspense } from 'react';
+import { BrowserRouter, Route, Routes } from 'react-router-dom';
+import { AuthProvider } from './context/AuthProvider';
+import { ToastProvider } from './context/ToastProvider';
+import AppLayout from './components/layout/AppLayout';
+import { NoEncontrado, RequireAuth, RequirePermiso } from './components/layout/Guards';
+import { Skeleton } from './components/ui/Feedback';
+import Login from './pages/auth/Login';
+import { CambiarPasswordObligatorio, RecuperarPassword, RestablecerPassword } from './pages/auth/Recuperacion';
 
-function App() {
+// Cada pantalla se descarga recien cuando se visita (code splitting).
+const Dashboard = lazy(() => import('./pages/Dashboard'));
+const Perfil = lazy(() => import('./pages/Perfil'));
+const Agenda = lazy(() => import('./pages/turnos/Agenda'));
+const ListadoTurnos = lazy(() => import('./pages/turnos/ListadoTurnos'));
+const NuevoTurno = lazy(() => import('./pages/turnos/NuevoTurno'));
+const Pacientes = lazy(() => import('./pages/pacientes/Pacientes'));
+const PacienteDetalle = lazy(() => import('./pages/pacientes/PacienteDetalle'));
+const NuevoPaciente = lazy(() => import('./pages/pacientes/NuevoPaciente'));
+const Profesionales = lazy(() => import('./pages/profesionales/Profesionales'));
+const ProfesionalDetalle = lazy(() => import('./pages/profesionales/ProfesionalDetalle'));
+const NuevoProfesional = lazy(() => import('./pages/profesionales/NuevoProfesional'));
+const Horarios = lazy(() => import('./pages/profesionales/Horarios'));
+const Especialidades = lazy(() => import('./pages/admin/Especialidades'));
+const Consultorios = lazy(() => import('./pages/admin/Consultorios'));
+const ObrasSociales = lazy(() => import('./pages/admin/ObrasSociales'));
+const Feriados = lazy(() => import('./pages/admin/Feriados'));
+const Usuarios = lazy(() => import('./pages/admin/Usuarios'));
+const Reportes = lazy(() => import('./pages/admin/Reportes'));
+
+/** Envuelve una pantalla con el permiso que exige la matriz (HU32). */
+const conPermiso = (permiso, elemento) => (
+  <RequirePermiso permiso={permiso}>
+    <Suspense fallback={<Skeleton alto={360} style={{ borderRadius: 14 }} />}>{elemento}</Suspense>
+  </RequirePermiso>
+);
+
+const cargar = (elemento) => <Suspense fallback={<Skeleton alto={360} style={{ borderRadius: 14 }} />}>{elemento}</Suspense>;
+
+export default function App() {
   return (
-    <AuthProvider>
-      <BrowserRouter>
-        <Navbar />
-        <main className="app-main">
+    <BrowserRouter>
+      <ToastProvider>
+        <AuthProvider>
           <Routes>
-          <Route path="/" element={<Inicio />} />
-          <Route path="/login" element={<Login />} />
-          <Route
-            path="/perfil"
-            element={
-              <ProtectedRoute>
-                <Perfil />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/usuarios"
-            element={
-              <ProtectedRoute permission="usuarioAdmin">
-                <Usuario />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/usuarios/nuevo"
-            element={
-              <ProtectedRoute permission="usuarioAdmin">
-                <RegistrarUsuario />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/paciente"
-            element={
-              <ProtectedRoute  permission="paciente">
-                <Paciente />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/paciente/nuevo"
-            element={
-              <ProtectedRoute permission="pacienteWrite">
-                <RegistrarPaciente />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/paciente/:id/editar"
-            element={
-              <ProtectedRoute permission="pacienteWrite">
-                <EditarPaciente />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/profesional"
-            element={
-              <ProtectedRoute permission="profesional">
-                <Profesional />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/profesional/nuevo"
-            element={
-              <ProtectedRoute permission="profesional">
-                <RegistrarProfesional />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/profesional/:id/editar"
-            element={
-              <ProtectedRoute permission="profesional">
-                <EditarProfesional />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/turno"
-            element={
-              <ProtectedRoute permission="turno">
-                <Turno />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/turno/nuevo"
-            element={
-              <ProtectedRoute permission="turno">
-                <Turno mode="form" />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/turno/listado"
-            element={
-              <ProtectedRoute permission="turno">
-                <ListadoTurnos />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/consultorio"
-            element={
-              <ProtectedRoute permission="consultorio">
-                <Consultorio />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/consultorio/nuevo"
-            element={
-              <ProtectedRoute permission="consultorio">
-                <RegistrarConsultorio />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/consultorio/:id/editar"
-            element={
-              <ProtectedRoute permission="consultorio">
-                <EditarConsultorio />
-              </ProtectedRoute>
-            }
-          />
+            <Route path="/login" element={<Login />} />
+            <Route path="/recuperar-password" element={<RecuperarPassword />} />
+            <Route path="/restablecer-password" element={<RestablecerPassword />} />
+            <Route
+              path="/cambiar-password"
+              element={
+                <RequireAuth>
+                  <CambiarPasswordObligatorio />
+                </RequireAuth>
+              }
+            />
+
+            <Route
+              element={
+                <RequireAuth>
+                  <AppLayout />
+                </RequireAuth>
+              }
+            >
+              <Route index element={cargar(<Dashboard />)} />
+              <Route path="perfil" element={cargar(<Perfil />)} />
+
+              <Route path="agenda" element={conPermiso('turnos.ver', <Agenda />)} />
+              <Route path="turnos" element={conPermiso('turnos.ver', <ListadoTurnos />)} />
+              <Route path="turnos/nuevo" element={conPermiso('turnos.crear', <NuevoTurno />)} />
+
+              <Route path="pacientes" element={conPermiso('pacientes.ver', <Pacientes />)} />
+              <Route path="pacientes/nuevo" element={conPermiso('pacientes.crear', <NuevoPaciente />)} />
+              <Route path="pacientes/:id" element={conPermiso('pacientes.ver', <PacienteDetalle />)} />
+
+              <Route path="profesionales" element={conPermiso('profesionales.listar', <Profesionales />)} />
+              <Route path="profesionales/nuevo" element={conPermiso('profesionales.crear', <NuevoProfesional />)} />
+              <Route path="profesionales/:id" element={conPermiso('profesionales.ver', <ProfesionalDetalle />)} />
+              <Route path="horarios" element={conPermiso('horarios.gestionar', <Horarios />)} />
+
+              <Route path="especialidades" element={conPermiso('especialidades.ver', <Especialidades />)} />
+              <Route path="consultorios" element={conPermiso('consultorios.ver', <Consultorios />)} />
+              <Route path="obras-sociales" element={conPermiso('obras.gestionar', <ObrasSociales />)} />
+              <Route path="feriados" element={conPermiso('feriados.gestionar', <Feriados />)} />
+              <Route path="usuarios" element={conPermiso('usuarios.gestionar', <Usuarios />)} />
+              <Route path="reportes" element={conPermiso('reportes.ver', <Reportes />)} />
+
+              <Route path="*" element={<NoEncontrado />} />
+            </Route>
           </Routes>
-        </main>
-      </BrowserRouter>
-    </AuthProvider>
+        </AuthProvider>
+      </ToastProvider>
+    </BrowserRouter>
   );
 }
-
-export default App;

@@ -1,95 +1,90 @@
 #!/usr/bin/env node
 /**
- * Crea o actualiza un usuario del sistema.
+ * Crea un administrador o secretaria, o recupera el acceso de uno existente.
  *
- * Sirve para dos casos:
- *   - recuperar el acceso si te quedaste sin administrador
- *   - crear usuarios en una base existente sin pasar por la interfaz
+ * Crear (todos los datos son obligatorios):
+ *   npm run user:create -- --email admin@clinica.com --password Clave1234 --rol admin \
+ *     --nombre Ana --apellido Gomez --usuario ana.gomez --cuil 27-38111222-0
  *
- * Uso:
- *   npm run user:create -- --email admin@turnify.test --password Turnify2026! --rol admin
- *
- * Si el email ya existe, actualiza la contrasena y el rol.
+ * Recuperar acceso (si el email ya existe): cambia la contrasena y el rol, y
+ * reactiva la cuenta. Solo hacen falta --email, --password y --rol.
  */
+const path = require('path');
 const { Client } = require('pg');
 const bcrypt = require('bcrypt');
+require('dotenv').config({ path: path.join(__dirname, '..', '.env'), quiet: true });
 const { getClientConfig } = require('../src/config/dbConfig');
-const { normalizarDigitos } = require('../src/utils/identidad');
+const v = require('../src/utils/validators');
 
-const ROLES = ['admin', 'socio', 'secretaria', 'profesional'];
+const ROLES = ['admin', 'secretaria'];
 
-function parseArgs(argv) {
+const parseArgs = (argv) => {
   const parsed = {};
   for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i];
-    if (!arg.startsWith('--')) continue;
-
-    const [rawKey, inlineValue] = arg.slice(2).split('=');
-    if (inlineValue !== undefined) {
-      parsed[rawKey] = inlineValue;
-    } else {
-      parsed[rawKey] = argv[i + 1];
+    if (!argv[i].startsWith('--')) continue;
+    const [clave, valor] = argv[i].slice(2).split('=');
+    if (valor !== undefined) parsed[clave] = valor;
+    else {
+      parsed[clave] = argv[i + 1];
       i += 1;
     }
   }
   return parsed;
-}
+};
 
-function usage(message) {
-  if (message) console.error(`\nError: ${message}`);
+const usage = (mensaje) => {
+  if (mensaje) console.error(`\nError: ${mensaje}`);
   console.error(
-    '\nUso:\n' +
-      '  npm run user:create -- --email <email> --password <password> --rol <rol> [--cuil <cuil>]\n\n' +
-      `Roles validos: ${ROLES.join(', ')}\n` +
-      'El CUIL es opcional en este script de recuperacion; se puede completar\n' +
-      'despues desde Usuarios -> Editar datos.\n'
+    '\nUso:\n  npm run user:create -- --email <email> --password <clave> --rol <admin|secretaria>\n' +
+      '       [--nombre <nombre> --apellido <apellido> --usuario <usuario> --cuil <cuil>]\n\n' +
+      'Los datos entre corchetes son obligatorios solo para crear un usuario nuevo.\n'
   );
   process.exit(1);
-}
+};
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
-  const email = String(args.email || '').trim().toLowerCase();
-  const password = String(args.password || '');
-  const rol = String(args.rol || '').trim().toLowerCase();
-  const cuil = args.cuil ? normalizarDigitos(args.cuil) : null;
-
-  if (!email || !email.includes('@')) usage('email invalido');
-  if (password.length < 8) usage('la contrasena debe tener al menos 8 caracteres');
-  if (!ROLES.includes(rol)) usage(`rol invalido: "${rol}"`);
-  if (args.cuil && cuil.length !== 11) usage('el CUIL debe tener 11 digitos');
+  const email = v.email(args.email);
+  const rol = String(args.rol || '').toLowerCase();
+  if (!email) usage('email inválido');
+  const problema = v.problemaPassword(args.password);
+  if (problema) usage(problema);
+  if (!ROLES.includes(rol)) usage(`rol inválido: "${rol}" (admin o secretaria)`);
 
   const client = new Client(getClientConfig());
   await client.connect();
-
   try {
-    const rolRow = await client.query('SELECT id FROM roles WHERE nombre = $1', [
-      rol,
-    ]);
-    if (rolRow.rowCount === 0) {
-      usage(`el rol "${rol}" no existe en la tabla roles (corré npm run db:setup)`);
+    const rolId = (await client.query('SELECT id FROM roles WHERE nombre = $1', [rol])).rows[0]?.id;
+    if (!rolId) usage('la base no tiene roles: corré npm run db:setup');
+    const hash = await bcrypt.hash(args.password, 10);
+    const existente = await client.query('SELECT id FROM usuarios WHERE lower(email) = $1', [email]);
+
+    if (existente.rowCount) {
+      await client.query(
+        `UPDATE usuarios SET password_hash = $1, rol_id = $2, profesional_id = NULL, activo = true, fecha_baja = NULL,
+                debe_cambiar_password = false, sesion_version = sesion_version + 1, fecha_modificacion = now()
+          WHERE id = $3`,
+        [hash, rolId, existente.rows[0].id]
+      );
+      console.log(`Acceso recuperado: ${email} (rol: ${rol})`);
+      return;
     }
 
-    const passwordHash = await bcrypt.hash(password, 10);
-    const existing = await client.query('SELECT id FROM usuarios WHERE email = $1', [
-      email,
-    ]);
-
-    if (existing.rowCount > 0) {
-      await client.query(
-        `UPDATE usuarios
-            SET password_hash = $1, rol_id = $2, cuil = COALESCE($4, cuil)
-          WHERE email = $3`,
-        [passwordHash, rolRow.rows[0].id, email, cuil]
-      );
-      console.log(`Usuario actualizado: ${email} (rol: ${rol})`);
-    } else {
-      await client.query(
-        'INSERT INTO usuarios (email, password_hash, rol_id, cuil) VALUES ($1, $2, $3, $4)',
-        [email, passwordHash, rolRow.rows[0].id, cuil]
-      );
-      console.log(`Usuario creado: ${email} (rol: ${rol})`);
+    const datos = {
+      nombre: v.nombrePersona(args.nombre),
+      apellido: v.nombrePersona(args.apellido),
+      usuario: v.nombreUsuario(args.usuario),
+      cuil: v.cuil(args.cuil),
+    };
+    for (const [campo, valor] of Object.entries(datos)) {
+      if (!valor) usage(`--${campo} falta o no es válido`);
     }
+    await client.query(
+      `INSERT INTO usuarios (email, password_hash, rol_id, nombre, apellido, nombre_usuario, cuil)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      [email, hash, rolId, datos.nombre, datos.apellido, datos.usuario, datos.cuil]
+    );
+    console.log(`Usuario creado: ${email} (rol: ${rol})`);
   } finally {
     await client.end();
   }

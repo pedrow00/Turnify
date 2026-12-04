@@ -1,0 +1,128 @@
+/* Agenda (FullCalendar) adaptada al sistema de diseño de Turnify. */
+
+.agenda-layout {
+  display: grid;
+  grid-template-columns: 250px minmax(0, 1fr);
+  gap: 1.25rem;
+  align-items: start;
+}
+
+@media (max-width: 1100px) {
+  .agenda-layout { grid-template-columns: minmax(0, 1fr); }
+  .agenda-layout > aside { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+}
+
+.agenda-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+
+.agenda-dot--libre { background: rgba(7, 148, 85, 0.18); border: 1px solid rgba(7, 148, 85, 0.45); }
+.agenda-dot--bloqueo { background: repeating-linear-gradient(45deg, #e2e7ef, #e2e7ef 3px, #f6f8fb 3px, #f6f8fb 6px); border: 1px solid var(--gray-300); }
+
+.calendar-card { padding: 1rem; }
+
+.calendar-card .fc {
+  --fc-border-color: var(--gray-200);
+  --fc-today-bg-color: rgba(59, 116, 243, 0.05);
+  --fc-now-indicator-color: var(--danger-600);
+  --fc-page-bg-color: var(--surface);
+  --fc-neutral-bg-color: var(--gray-50);
+  --fc-list-event-hover-bg-color: var(--gray-50);
+  --fc-button-bg-color: var(--surface);
+  --fc-button-border-color: var(--border-strong);
+  --fc-button-text-color: var(--gray-700);
+  --fc-button-hover-bg-color: var(--gray-50);
+  --fc-button-hover-border-color: var(--border-strong);
+  --fc-button-active-bg-color: var(--brand-50);
+  --fc-button-active-border-color: var(--brand-300);
+  --fc-event-border-color: transparent;
+  font-size: var(--fs-sm);
+}
+
+.calendar-card .fc .fc-toolbar { flex-wrap: wrap; gap: 0.6rem; }
+.calendar-card .fc .fc-toolbar-title::first-letter { text-transform: uppercase; }
+.calendar-card .fc .fc-toolbar-title { font-size: var(--fs-xl); font-weight: 700; color: var(--gray-900); }
+
+.calendar-card .fc .fc-button {
+  padding: 0.4rem 0.75rem;
+  border-radius: 8px;
+  font-weight: 600;
+  font-size: var(--fs-sm);
+  text-transform: none;
+  box-shadow: var(--shadow-xs);
+}
+
+.calendar-card .fc .fc-button-primary:not(:disabled).fc-button-active { color: var(--brand-700); }
+.calendar-card .fc .fc-button:focus { box-shadow: var(--focus-ring) !important; }
+.calendar-card .fc .fc-button-group > .fc-button:not(:first-child) { margin-left: -1px; }
+
+.calendar-card .fc .fc-col-header-cell-cushion {
+  padding: 0.55rem 0.25rem;
+  color: var(--gray-700);
+  font-weight: 600;
+  text-transform: capitalize;
+}
+
+.calendar-card .fc .fc-timegrid-slot { height: 1.6rem; }
+.calendar-card .fc .fc-timegrid-slot-minor { border-top-style: dotted; }
+.calendar-card .fc .fc-timegrid-slot-label-cushion { color: var(--gray-500); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.calendar-card .fc .fc-day-today .fc-col-header-cell-cushion { color: var(--brand-600); }
+
+.calendar-card .fc .fc-timegrid-event,
+.calendar-card .fc .fc-daygrid-event {
+  border-radius: 7px;
+  border-width: 0 0 0 3px;
+  border-style: solid;
+  box-shadow: var(--shadow-xs);
+  cursor: pointer;
+  overflow: hidden;
+  transition: transform 0.1s, box-shadow 0.1s;
+}
+
+.calendar-card .fc .fc-timegrid-event:hover { box-shadow: var(--shadow-md); z-index: 5 !important; }
+
+.calendar-card .fc .ev-cancelado { opacity: 0.6; }
+.calendar-card .fc .ev-cancelado .fc-ev__title { text-decoration: line-through; }
+
+.fc-ev { padding: 2px 4px; line-height: 1.25; overflow: hidden; }
+.fc-ev__head { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+.fc-ev__time { font-size: 0.68rem; font-weight: 700; color: var(--gray-600); font-variant-numeric: tabular-nums; }
+.fc-ev__dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+.fc-ev__title { font-size: 0.75rem; font-weight: 600; color: var(--gray-900); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fc-ev__meta { font-size: 0.68rem; color: var(--gray-600); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fc-ev--linea { display: flex; align-items: center; gap: 4px; padding: 1px 4px; white-space: nowrap; }
+.fc-ev--linea .fc-ev__title { min-width: 0; }
+.fc-ev-text { padding: 2px 6px; font-size: 0.72rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.calendar-card .fc .bg-libre {
+  background: rgba(7, 148, 85, 0.1);
+  border-top: 1px solid rgba(7, 148, 85, 0.2);
+  opacity: 1;
+  cursor: pointer;
+}
+
+.calendar-card .fc .bg-feriado,
+.calendar-card .fc .ev-bloqueo.fc-bg-event {
+  background: repeating-linear-gradient(45deg, rgba(205, 213, 225, 0.45), rgba(205, 213, 225, 0.45) 6px, transparent 6px, transparent 12px);
+  opacity: 1;
+}
+
+.calendar-card .fc .ev-feriado,
+.calendar-card .fc .fc-daygrid-event.ev-bloqueo {
+  background: var(--gray-100);
+  border-color: var(--gray-400);
+  color: var(--gray-700);
+  cursor: default;
+}
+
+.calendar-card .fc .fc-list-event { cursor: pointer; }
+.calendar-card .fc .fc-list-day-cushion { background: var(--gray-50); text-transform: capitalize; }
+
+@media (max-width: 640px) {
+  .calendar-card { padding: 0.5rem; }
+  .calendar-card .fc .fc-toolbar { flex-direction: column; align-items: stretch; }
+  .calendar-card .fc .fc-toolbar-chunk { display: flex; justify-content: center; }
+}

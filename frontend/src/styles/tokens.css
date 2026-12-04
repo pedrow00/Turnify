@@ -1,0 +1,105 @@
+/*
+ * Turnify — tokens de diseño.
+ * Paleta tomada del logo (azul de marca + grises pizarra) y un color por
+ * estado de turno, consistente en toda la aplicación (HU20 criterio 7).
+ */
+:root {
+  /* Marca */
+  --brand-50: #eff5ff;
+  --brand-100: #dbe8fe;
+  --brand-200: #bfd5fe;
+  --brand-300: #93b8fd;
+  --brand-400: #5f93f9;
+  --brand-500: #3b74f3;
+  --brand-600: #2557e1;
+  --brand-700: #1d45c2;
+  --brand-800: #1e3b9c;
+  --brand-900: #1e357b;
+
+  /* Neutros */
+  --gray-0: #ffffff;
+  --gray-25: #fbfcfe;
+  --gray-50: #f6f8fb;
+  --gray-100: #eef1f6;
+  --gray-200: #e2e7ef;
+  --gray-300: #cdd5e1;
+  --gray-400: #9aa6b8;
+  --gray-500: #6b778b;
+  --gray-600: #4d5869;
+  --gray-700: #374152;
+  --gray-800: #232b38;
+  --gray-900: #141a24;
+
+  /* Semánticos */
+  --success-50: #ecfdf3;
+  --success-100: #d1fadf;
+  --success-600: #079455;
+  --success-700: #067647;
+  --warning-50: #fffaeb;
+  --warning-100: #fef0c7;
+  --warning-600: #dc6803;
+  --warning-700: #b54708;
+  --danger-50: #fef3f2;
+  --danger-100: #fee4e2;
+  --danger-600: #d92d20;
+  --danger-700: #b42318;
+  --info-50: #eff8ff;
+  --info-600: #1570ef;
+  --violet-50: #f4f3ff;
+  --violet-600: #6941c6;
+
+  /* Estados de turno */
+  --estado-pendiente: #dc6803;
+  --estado-pendiente-bg: #fffaeb;
+  --estado-pendiente-border: #fedf89;
+  --estado-confirmado: #2557e1;
+  --estado-confirmado-bg: #eff5ff;
+  --estado-confirmado-border: #bfd5fe;
+  --estado-atendido: #079455;
+  --estado-atendido-bg: #ecfdf3;
+  --estado-atendido-border: #abefc6;
+  --estado-ausente: #d92d20;
+  --estado-ausente-bg: #fef3f2;
+  --estado-ausente-border: #fecdca;
+  --estado-cancelado: #6b778b;
+  --estado-cancelado-bg: #f2f4f7;
+  --estado-cancelado-border: #d0d5dd;
+
+  /* Superficies */
+  --bg: var(--gray-50);
+  --surface: var(--gray-0);
+  --surface-muted: var(--gray-25);
+  --border: var(--gray-200);
+  --border-strong: var(--gray-300);
+  --text: var(--gray-800);
+  --text-muted: var(--gray-500);
+  --text-soft: var(--gray-600);
+  --focus-ring: 0 0 0 3px rgba(59, 116, 243, 0.28);
+
+  /* Tipografía */
+  --font: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --fs-xs: 0.75rem;
+  --fs-sm: 0.8125rem;
+  --fs-md: 0.875rem;
+  --fs-base: 0.9375rem;
+  --fs-lg: 1.0625rem;
+  --fs-xl: 1.25rem;
+  --fs-2xl: 1.5rem;
+  --fs-3xl: 1.875rem;
+
+  /* Espaciado, radios y sombras */
+  --radius-sm: 6px;
+  --radius: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 20px;
+  --shadow-xs: 0 1px 2px rgba(16, 24, 40, 0.05);
+  --shadow-sm: 0 1px 3px rgba(16, 24, 40, 0.08), 0 1px 2px rgba(16, 24, 40, 0.04);
+  --shadow-md: 0 6px 16px -4px rgba(16, 24, 40, 0.1), 0 2px 6px -2px rgba(16, 24, 40, 0.05);
+  --shadow-lg: 0 18px 40px -12px rgba(16, 24, 40, 0.22), 0 6px 12px -6px rgba(16, 24, 40, 0.08);
+
+  --sidebar-w: 260px;
+  --topbar-h: 64px;
+  --page-max: 1360px;
+  --gutter: clamp(1rem, 2.4vw, 2rem);
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+}

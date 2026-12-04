@@ -1,74 +1,27 @@
 # Base de datos
 
-## Archivos
-
-| Archivo | Origen | Se edita a mano |
-|---|---|---|
-| `schema.sql` | Generado con `pg_dump --schema-only` desde una base funcionando | **No** |
-| `seed.sql` | Escrito a mano: catálogos y datos de demostración | Sí |
-
-`schema.sql` no se edita porque su valor es justamente ser una copia fiel de la
-estructura real. Si cambia el modelo de datos, se regenera:
-
-```powershell
-& "C:\Program Files\PostgreSQL\18\bin\pg_dump.exe" -U postgres -h localhost -d turnify `
-  --schema-only --no-owner --no-acl `
-  -f backend\db\schema.sql
-```
-
-## Inicializar
+| Archivo | Contenido |
+|---|---|
+| `schema.sql` | Estructura completa: tablas, índices, restricciones de exclusión (turnos sin superposición), funciones `ahora_ar()`, `hoy_ar()`, `normalizar_texto()` y el trigger que vuelve inmutable el historial de turnos. |
+| `seed.sql` | Roles, catálogos, consultorios, profesionales con horarios, pacientes y ~500 turnos generados relativos a la fecha actual. |
 
 ```bash
-cd backend
-npm run db:setup     # crea la base si no existe, aplica schema + seed y crea los usuarios demo
-npm run db:reset     # lo mismo, pero borrando todo primero
+npm run db:setup     # crea la base si no existe y carga todo (solo si está vacía)
+npm run db:reset     # borra el schema public y vuelve a crear todo
+node scripts/db-setup.js --reset --yes --sin-demo   # solo estructura y roles
 ```
 
-`db:setup` es seguro de repetir: si la base ya tiene tablas, no hace nada.
+Los usuarios del seed se insertan con un hash provisorio y `db-setup.js` les
+asigna la contraseña demo con bcrypt: no hay hashes en el repositorio.
 
-Detalles de implementación:
+Requiere la extensión `btree_gist` (incluida en PostgreSQL; el schema la crea).
 
-- Si existe `DATABASE_URL`, se usa esa conexión y no se intenta crear la base
-  (en los Postgres gestionados la base la crea el proveedor).
-- Si no, se conecta a la base `postgres` del mismo servidor y ejecuta
-  `CREATE DATABASE` solo cuando hace falta. Postgres no tiene
-  `CREATE DATABASE IF NOT EXISTS`, por eso la verificación es explícita.
-- El dump de PostgreSQL 17+ incluye `\restrict` y `SET transaction_timeout`,
-  que `node-postgres` no puede ejecutar. El script los quita al aplicar el
-  archivo, sin modificar `schema.sql`.
-- Los usuarios se crean con `bcrypt` en el script: no hay hashes ni
-  contraseñas en los `.sql`.
+## Modelo
 
-## Usuarios
-
-`db:setup` crea cuatro usuarios demo (ver el README principal) con nombre,
-apellido, nombre de usuario y CUIL. El usuario
-`profesional@turnify.test` queda vinculado al primer profesional del seed, que
-es de donde el listado de Usuarios toma la especialidad y la matrícula.
-
-La identidad (`nombre`, `apellido`, `nombre_usuario`, `cuil`) se guarda en
-`usuarios`. `nombre_usuario` y `cuil` tienen índices únicos porque sirven para
-iniciar sesión. El CUIL se ingresa explícitamente: no se calcula a partir del
-DNI ni se deduce de otro dato.
-
-Los usuarios que ya existían antes de estos campos (o los creados con
-`user:create` sin `--cuil`) pueden iniciar sesión con su email. Mientras no
-tengan datos cargados, el listado deduce nombre y usuario del email y muestra
-el CUIL vacío. Un admin puede completarlos desde **Usuarios → Editar datos**.
-
-Si la base ya existía con la columna `usuarios.dni`, se puede quitar sin tocar
-los CUIL cargados:
-
-```sql
-ALTER TABLE usuarios DROP COLUMN IF EXISTS dni;
-```
-
-Para una base que ya existe, o para recuperar el acceso:
-
-```bash
-npm run user:create -- --email admin@turnify.test --password "TuPassword123" --rol admin
-```
-
-El script acepta `--cuil` de forma opcional. Si no se pasa, la cuenta se puede
-usar con email o nombre de usuario y el CUIL se completa después desde la
-interfaz.
+- `usuarios` (rol, `profesional_id` opcional, `sesion_version` para invalidar sesiones, `debe_cambiar_password`)
+- `profesionales` · `profesional_especialidades` (matrícula, principal) · `profesional_consultorios`
+- `horarios_profesionales` (día ISO 1–6, franja, consultorio) · `indisponibilidades` (días completos o una franja)
+- `especialidades` · `consultorios` · `consultorio_especialidades` · `obras_sociales` · `feriados`
+- `pacientes` · `paciente_obras_sociales` (número de afiliado)
+- `turnos` (estado, motivo, cancelación, auditoría) · `turno_historial` (inmutable)
+- `password_resets` (token hasheado, vencimiento, uso único)

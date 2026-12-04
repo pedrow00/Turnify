@@ -2,256 +2,128 @@
 /**
  * Inicializa la base de datos de Turnify.
  *
- *   npm run db:setup            crea la base (si no existe), las tablas y los
- *                               datos demo. Si ya hay tablas, no hace nada.
- *   npm run db:reset            lo mismo, pero borrando el schema public antes.
- *                               (equivale a --reset --yes)
+ *   npm run db:setup     crea la base (si no existe), las tablas y los datos
+ *                        demo. Si la base ya tiene tablas, no hace nada.
+ *   npm run db:reset     lo mismo, pero borrando antes el schema public.
  *
- * Es seguro correrlo mas de una vez: la segunda vez informa que la base ya
- * esta inicializada y termina sin tocar nada.
+ * Opciones:
+ *   --reset --yes        recrear desde cero (lo que hace db:reset)
+ *   --sin-demo           solo estructura y catalogos minimos (roles), sin datos demo
+ *
+ * La base a usar sale de DB_NAME o DATABASE_URL (ver .env).
  */
 const fs = require('fs');
 const path = require('path');
 const { Client } = require('pg');
 const bcrypt = require('bcrypt');
+require('dotenv').config({ path: path.join(__dirname, '..', '.env'), quiet: true });
 const { getClientConfig } = require('../src/config/dbConfig');
 
 const args = process.argv.slice(2);
 const shouldReset = args.includes('--reset');
 const resetConfirmed = args.includes('--yes') || args.includes('-y');
+const sinDemo = args.includes('--sin-demo');
+const silencioso = args.includes('--silencioso');
 
 const DB_NAME = process.env.DB_NAME || 'turnify';
 const DEMO_PASSWORD = process.env.DEMO_PASSWORD || 'Turnify2026!';
-// Datos ficticios. El CUIL se carga explicitamente: no se calcula desde el DNI.
-// El usuario profesional usa el mismo CUIL que su ficha en profesionales.
-const DEMO_USERS = [
-  {
-    email: 'admin@turnify.test',
-    rol: 'admin',
-    nombre: 'Ana',
-    apellido: 'Gómez',
-    nombre_usuario: 'ana.gomez',
-    cuil: '20301112220',
-  },
-  {
-    email: 'socio@turnify.test',
-    rol: 'socio',
-    nombre: 'Bruno',
-    apellido: 'Fernández',
-    nombre_usuario: 'bruno.fernandez',
-    cuil: '20284445555',
-  },
-  {
-    email: 'secretaria@turnify.test',
-    rol: 'secretaria',
-    nombre: 'Carla',
-    apellido: 'López',
-    nombre_usuario: 'carla.lopez',
-    cuil: '20326667774',
-  },
-  {
-    email: 'profesional@turnify.test',
-    rol: 'profesional',
-    nombre: 'Juan',
-    apellido: 'Puguita',
-    nombre_usuario: 'juan.puguita',
-    cuil: '20345678901',
-  },
-];
-
 const DB_DIR = path.join(__dirname, '..', 'db');
-const SCHEMA_FILE = path.join(DB_DIR, 'schema.sql');
-const SEED_FILE = path.join(DB_DIR, 'seed.sql');
 
-function log(message) {
-  console.log(message);
-}
+const log = (mensaje) => {
+  if (!silencioso) console.log(mensaje);
+};
 
-/**
- * Crea la base si no existe. Cuando se usa DATABASE_URL se asume que la base
- * ya fue creada por el proveedor (Render, Neon, Railway, etc.).
- */
-async function ensureDatabase() {
-  if (process.env.DATABASE_URL) {
-    log('DATABASE_URL definida: se usa la base existente, no se intenta crearla.');
-    return;
-  }
-
-  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(DB_NAME)) {
-    throw new Error(`Nombre de base invalido: "${DB_NAME}"`);
-  }
+/** Crea la base si no existe (salvo con DATABASE_URL: la crea el proveedor). */
+async function asegurarBase() {
+  if (process.env.DATABASE_URL) return;
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(DB_NAME)) throw new Error(`Nombre de base inválido: "${DB_NAME}"`);
 
   const admin = new Client(getClientConfig('postgres'));
   try {
     await admin.connect();
-    const exists = await admin.query(
-      'SELECT 1 FROM pg_database WHERE datname = $1',
-      [DB_NAME]
-    );
-
-    if (exists.rowCount === 0) {
+    const existe = await admin.query('SELECT 1 FROM pg_database WHERE datname = $1', [DB_NAME]);
+    if (existe.rowCount === 0) {
       await admin.query(`CREATE DATABASE "${DB_NAME}"`);
       log(`Base "${DB_NAME}" creada.`);
-    } else {
-      log(`Base "${DB_NAME}" ya existe.`);
     }
   } catch (error) {
-    log(
-      `No se pudo verificar ni crear la base (${error.message}). ` +
-        'Se intenta conectar directamente.'
-    );
+    log(`No se pudo verificar ni crear la base (${error.message}). Se intenta conectar directamente.`);
   } finally {
     await admin.end().catch(() => {});
   }
 }
 
-async function countTables(client) {
-  const result = await client.query(
-    `SELECT count(*)::int AS total
-       FROM information_schema.tables
-      WHERE table_schema = 'public' AND table_type = 'BASE TABLE'`
-  );
-  return result.rows[0].total;
-}
+const contarTablas = async (client) =>
+  (
+    await client.query(
+      `SELECT count(*)::int AS total FROM information_schema.tables
+        WHERE table_schema = 'public' AND table_type = 'BASE TABLE'`
+    )
+  ).rows[0].total;
 
-/**
- * El dump de pg_dump 17+ incluye meta-comandos de psql (\restrict) y GUCs que
- * no existen en versiones anteriores, asi que node-postgres no puede
- * ejecutarlo tal cual. Como el archivo se genera con pg_dump y no se edita a
- * mano, la limpieza se hace aca al aplicarlo.
- */
-function sanitizeDump(sql) {
-  return sql
-    .split('\n')
-    .filter((line) => !line.startsWith('\\'))
-    .join('\n')
-    .replace(/^SET transaction_timeout = 0;\s*$/gm, '');
-}
-
-async function applyFile(client, file) {
-  const sql = sanitizeDump(fs.readFileSync(file, 'utf8'));
-  await client.query(sql);
-}
-
-async function createDemoUsers(client) {
-  const passwordHash = await bcrypt.hash(DEMO_PASSWORD, 10);
-  const created = [];
-
-  for (const user of DEMO_USERS) {
-    const rol = await client.query('SELECT id FROM roles WHERE nombre = $1', [
-      user.rol,
-    ]);
-    if (rol.rowCount === 0) {
-      throw new Error(`No existe el rol "${user.rol}" en la tabla roles`);
-    }
-
-    const cuil = user.cuil;
-
-    const result = await client.query(
-      `INSERT INTO usuarios
-         (email, password_hash, rol_id, nombre, apellido,
-          nombre_usuario, cuil)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
-       ON CONFLICT (email) DO NOTHING
-         RETURNING id`,
-      [
-        user.email,
-        passwordHash,
-        rol.rows[0].id,
-        user.nombre,
-        user.apellido,
-        user.nombre_usuario,
-        cuil,
-      ]
-    );
-
-    if (result.rowCount > 0) created.push(user.email);
-  }
-
-  // El usuario profesional de demo se vincula al primer profesional cargado
-  // para que el listado de Usuarios muestre su especialidad y matricula.
-  await client.query(
-    `UPDATE usuarios
-        SET profesional_id = (SELECT id FROM profesionales ORDER BY id LIMIT 1)
-      WHERE email = 'profesional@turnify.test'
-        AND profesional_id IS NULL`
-  );
-
-  return created;
-}
-
-function printCredentials() {
-  log('');
-  log('  Usuarios demo:');
-  log('  ---------------------------------------------------------------');
-  for (const user of DEMO_USERS) {
-    log(
-      `  ${user.rol.padEnd(12)} ${user.email.padEnd(30)} ` +
-        `usuario: ${user.nombre_usuario.padEnd(16)} CUIL: ${user.cuil}`
-    );
-  }
-  log('  ---------------------------------------------------------------');
-  log(`  Contrasena para todos: ${DEMO_PASSWORD}`);
-  log('  Cambiar la contrasena antes de exponer el sistema publicamente.');
-  log('');
-}
+const aplicar = async (client, archivo) => client.query(fs.readFileSync(path.join(DB_DIR, archivo), 'utf8'));
 
 async function main() {
-  await ensureDatabase();
-
+  await asegurarBase();
   const client = new Client(getClientConfig());
   await client.connect();
 
   try {
-    const tables = await countTables(client);
-
-    if (tables > 0) {
+    const tablas = await contarTablas(client);
+    if (tablas > 0) {
       if (!shouldReset) {
-        log(
-          `La base ya tiene ${tables} tablas: no se hace nada.\n` +
-            'Si querés recrearla desde cero: npm run db:reset'
-        );
+        log(`La base ya tiene ${tablas} tablas: no se hace nada.\nPara recrearla desde cero: npm run db:reset`);
         return;
       }
-
       if (!resetConfirmed) {
-        log(
-          'ERROR: --reset borra todos los datos de la base.\n' +
-            'Si es lo que querés, agregá --yes (o usá npm run db:reset).'
-        );
+        console.error('ERROR: --reset borra todos los datos. Agregá --yes (o usá npm run db:reset).');
         process.exitCode = 1;
         return;
       }
-
       log('Borrando el schema public...');
       await client.query('DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;');
     }
 
     log('Aplicando schema.sql...');
-    await applyFile(client, SCHEMA_FILE);
+    await aplicar(client, 'schema.sql');
 
-    // pg_dump deja search_path vacio en la sesion; el seed usa nombres sin
-    // calificar, asi que lo restauramos antes de seguir.
-    await client.query("SET search_path = public");
+    if (sinDemo) {
+      await client.query(
+        `INSERT INTO roles (id, nombre, etiqueta) VALUES
+           (1, 'admin', 'Administrador'), (2, 'secretaria', 'Secretaria'), (3, 'profesional', 'Profesional')`
+      );
+      log('Estructura creada sin datos demo. Creá el primer admin con: npm run user:create');
+      return;
+    }
 
     log('Cargando seed.sql...');
-    await applyFile(client, SEED_FILE);
+    await aplicar(client, 'seed.sql');
 
-    const created = await createDemoUsers(client);
-    log(`Datos demo cargados. Usuarios creados: ${created.length}/${DEMO_USERS.length}.`);
+    const hash = await bcrypt.hash(DEMO_PASSWORD, 10);
+    await client.query("UPDATE usuarios SET password_hash = $1 WHERE password_hash = 'pendiente'", [hash]);
 
-    printCredentials();
+    const usuarios = await client.query(
+      `SELECT u.nombre_usuario, u.email, r.etiqueta AS rol, u.activo
+         FROM usuarios u JOIN roles r ON r.id = u.rol_id ORDER BY r.id, u.id`
+    );
+    const turnos = await client.query('SELECT count(*)::int AS total FROM turnos');
 
-    const total = await countTables(client);
-    log(`Listo. ${total} tablas creadas en la base "${DB_NAME}".`);
+    log('\n  Usuarios demo (contraseña para todos: ' + DEMO_PASSWORD + ')');
+    log('  ' + '-'.repeat(68));
+    for (const u of usuarios.rows) {
+      log(`  ${u.rol.padEnd(14)} ${u.nombre_usuario.padEnd(18)} ${u.email}${u.activo ? '' : '  (inactivo)'}`);
+    }
+    log('  ' + '-'.repeat(68));
+    log(`  ${turnos.rows[0].total} turnos de demostración generados.`);
+    log('  Cambiá las contraseñas antes de exponer el sistema públicamente.\n');
+    log(`Listo. ${await contarTablas(client)} tablas en la base "${DB_NAME}".`);
   } finally {
     await client.end();
   }
 }
 
 main().catch((error) => {
-  console.error('');
-  console.error('Error inicializando la base:', error.message);
-  if (error.code) console.error(`Codigo: ${error.code}`);
+  console.error('\nError inicializando la base:', error.message);
+  if (error.where) console.error(error.where);
   process.exit(1);
 });
